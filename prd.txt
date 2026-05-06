@@ -1,0 +1,197 @@
+PRD: Vacation Countdown & Travel Tracker
+1. Overview
+A full-screen, visually immersive web app where users can:
+
+Add upcoming vacations with destination, date, and notes.
+
+See a live countdown (days/hours/minutes/seconds).
+
+Store all data locally in localStorage (no login required).
+
+Get live weather for the destination on vacation day + current weather day-by-day.
+
+Auto-suggest destinations worldwide as they type (using a free API).
+
+Calculate distance from their current location to the vacation destination.
+
+Reference inspiration: vacationtimer.lovable.app – minimal, refined, anticipation-focused.
+
+2. Tech Stack (Recommended for Claude)
+HTML5 / CSS3 (full-screen, responsive, glassmorphism/neomorphism style)
+
+Vanilla JavaScript (ES6) – no heavy frameworks for simplicity
+
+Free APIs:
+
+Geoapify or Photon (destination autocomplete)
+
+Open-Meteo (free weather, no API key) or OpenWeatherMap (free tier)
+
+Navigator.geolocation (user’s current location)
+
+Haversine formula (distance calculation)
+
+3. Core Features & Functional Requirements
+3.1 Vacation Management (localStorage)
+Stored data model:
+
+json
+{
+  "id": "uuid",
+  "destination": "Paris, France",
+  "lat": 48.8566,
+  "lon": 2.3522,
+  "date": "2026-07-14",
+  "notes": "Eat croissants, see Eiffel Tower",
+  "createdAt": "2026-05-07"
+}
+Actions:
+
+Add new vacation (destination, date, notes)
+
+Edit / Delete vacation
+
+Mark as “done” (archived, still viewable)
+
+All CRUD persists in localStorage
+
+3.2 Full-Screen Countdown UI (Home Dashboard)
+Default view: Show the nearest upcoming vacation as primary hero.
+
+Card carousel or side list for multiple vacations.
+
+For the active vacation:
+
+Big stunning days:hours:minutes:seconds countdown
+
+Destination name + background image (dynamic: Unsplash random or static beautiful gradients)
+
+"Today's weather at destination" (current conditions)
+
+"Weather on vacation day" (forecast for the target date)
+
+3.3 Weather Integration (Free API: Open-Meteo)
+Endpoints:
+
+Current weather: https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current_weather=true
+
+Future weather (vacation day): use /forecast with daily=temperature_2m_max,weathercode for specific date.
+
+Refresh behavior: Every time user opens the page, or manually with a refresh button, fetch latest weather.
+
+Display: Icon + temp + condition (Sunny/Rain/Clouds) + "Feels like"
+
+3.4 Destination Autocomplete (Free API: Geoapify / Photon)
+Requirement: User starts typing "par..." → suggests "Paris, France", "Paris, Texas" etc.
+
+API choice: Photon (free, no key) or Geoapify free tier
+
+Flow:
+
+User types ≥2 characters in destination input.
+
+Fetch suggestions with debounce (300ms).
+
+Show dropdown with place name + country.
+
+On selection → store lat, lon and formatted address.
+
+3.5 Distance from Current Location
+On vacation add/edit: Use browser navigator.geolocation.getCurrentPosition() to get user’s lat/lon.
+
+Calculate distance using Haversine formula (km/miles toggle preference).
+
+Display on vacation card: “✈️ 2,345 km from you”
+
+If user denies location → show fallback message + manual city entry option.
+
+3.6 “Stunning” Visual & UX Requirements
+Full-screen layout with dynamic background (video loop? subtle moving gradient).
+
+Glassmorphism cards (blur, light border, backdrop blur).
+
+Responsive – works on mobile/tablet/desktop.
+
+Animations: Countdown flips (or smooth transition), weather icons pulse on update.
+
+Dark / light mode toggle (localStorage preference).
+
+3.7 Bonus “Stunning Features” (Optional but Impressive)
+Share countdown as image (html2canvas) – user can tweet “3 days until Bali!”
+
+Export all vacations (JSON download / import backup)
+
+Weather forecast graph for 5 days before & after vacation
+
+Countdown wallpaper changer – different gradient for <7 days left (red alert mode)
+
+4. Data Flow & API Details (For Claude Implementation)
+4.1 Adding a Vacation Flow
+User clicks “+ New Vacation”
+
+Modal / inline form appears
+
+Type destination → autocomplete (Photon) → select → lat/lon stored
+
+Google-like date picker (date input)
+
+(Optional) notes field
+
+Click “Save” → push to localStorage array → re-render dashboard
+
+4.2 Weather Fetch Strategy
+When user views a vacation → use its lat/lon + stored date to:
+
+Call current weather (once per session, cache 10 min)
+
+Call forecast for exact vacation date (cache until date passes)
+
+Error handling: If future date >7 days away, Open-Meteo might not have data – show “Forecast coming closer to date”
+
+4.3 Location Distance
+User’s lat/lon stored temporarily (not saved permanently unless user opts in).
+
+Distance recalculated when:
+
+User adds a new vacation
+
+User manually clicks “Refresh my location”
+
+5. UI Sections (Wireframe Description)
+Section	Content
+Header	App title “Vacation Anticipation” + Dark mode + Add vacation button
+Hero Countdown	Big days left, destination name, current weather badge, vacation date
+Weather row	“Today at [destination]: ☀️ 22°C” & “On your vacation day: 🌧️ 18°C”
+Distance badge	“📍 1,203 km from your home”
+Secondary vacations	Scrollable row of upcoming trips (smaller cards)
+Footer	localStorage storage status, export/import
+6. Development Constraints & Edge Cases
+No backend – everything is client-side, localStorage max ~5-10MB (fine for vacations).
+
+Rate limits: Free APIs – cache responses.
+
+Geolocation fails → default to manual city distance input? Or skip distance feature.
+
+Timezone: Countdown must use destination’s local date? Better to use UTC midnight of vacation day to avoid confusion.
+
+7. Example localStorage Structure
+json
+{
+  "vacations": [
+    {
+      "id": "abc123",
+      "destination": "Kyoto, Japan",
+      "lat": 35.0116,
+      "lon": 135.7681,
+      "date": "2026-10-01",
+      "notes": "Temple stay",
+      "createdAt": "2026-05-07"
+    }
+  ],
+  "settings": {
+    "theme": "dark",
+    "distanceUnit": "km"
+  }
+}
+8. Deliverable for Claude
+“Claude, build a single HTML/CSS/JS file that implements the above PRD fully. Use Photon for autocomplete, Open-Meteo for weather, Geolocation API for distance, localStorage for data persistence. Make it look like a modern, stunning, full-screen countdown app. Ensure all errors are handled gracefully (no API key required).”
