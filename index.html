@@ -2549,8 +2549,6 @@
         const progress = countdownProgress(v);
         if (archived) return renderPastCard(v, dateFormatted, progress);
 
-        const quote = v.notes || "Adventure is worthwhile in itself.";
-        const author = v.notes ? "YOUR NOTE" : "AMELIA EARHART";
         return `
       <div class="vacation-card ${archived ? "archived" : ""}" onclick="viewVacation('${v.id}')">
         <div class="card-actions" onclick="event.stopPropagation()">
@@ -2596,12 +2594,6 @@
           <div class="trip-meta-row">
             <span class="trip-weather" data-card-weather="${v.id}">Weather: loading...</span>
             <span>↻</span>
-          </div>
-          <div class="trip-quote-row">
-            <div class="trip-quote">
-              <span class="trip-quote-mark">❞</span>
-              <span>"${escapeHtml(quote)}"<small>— ${escapeHtml(author)}</small></span>
-            </div>
           </div>
         </div>
       </div>
