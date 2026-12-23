@@ -96,10 +96,10 @@
             <span class="brand-mark"><svg class="icon"><use href="#i-plane" /></svg></span>
             <span class="brand-name">when is my trip<span class="brand-dot">.</span></span>
           </a>
-          <nav class="nav-links" aria-label="Primary">
-            <a href="#trips" data-action="nav-trips">Departures</a>
-            <a href="#memories" data-action="nav-memories">Memories</a>
-            <a href="#plan" data-action="nav-plan">Plan</a>
+          <nav class="nav-links" aria-label="Primary" id="navLinks">
+            <a href="#" data-action="nav-trips">Departures</a>
+            <a href="#" data-action="nav-memories">Memories</a>
+            <a href="#" data-action="nav-home">Home base</a>
           </nav>
           <div class="nav-actions">
             <button class="nav-chip" type="button" data-action="toggle-unit" aria-label="Switch distance unit between kilometres and miles">
@@ -117,93 +117,11 @@
         </header>
 
         <div class="hero-inner" id="heroContent"></div>
-      </section>
-
-      <!-- ============ MAIN ============ -->
-      <main id="main" class="main">
-        <div id="listView">
-          <section class="section" id="trips" aria-labelledby="tripsTitle">
-            <div class="section-head">
-              <div>
-                <p class="eyebrow">Departures</p>
-                <h2 id="tripsTitle" class="section-title">Upcoming trips</h2>
-              </div>
-              <p class="section-count" id="countInfo"></p>
-            </div>
-            <div id="vacationBoard"></div>
-          </section>
-
-          <section class="section memories" id="memories" aria-labelledby="memoriesTitle" hidden>
-            <div class="section-head">
-              <div>
-                <p class="eyebrow">Memories</p>
-                <h2 id="memoriesTitle" class="section-title">Already lived</h2>
-              </div>
-              <p class="section-count" id="pastCount"></p>
-            </div>
-            <div class="postcard-grid" id="archivedGrid"></div>
-          </section>
-
-          <section class="section homebase" id="homebase" aria-labelledby="homeTitle">
-            <div class="homebase-inner">
-              <div class="homebase-copy">
-                <p class="eyebrow">Home base</p>
-                <h2 id="homeTitle" class="section-title">Every trip starts from here.</h2>
-                <p class="homebase-lead" id="homeLead">Share your location once to see how far each trip is from home and get live weather where you are.</p>
-                <div class="homebase-actions">
-                  <button class="btn btn-accent" type="button" data-action="refresh-location" id="locationBtn">
-                    <svg class="icon"><use href="#i-pin" /></svg>
-                    <span id="locationBtnLabel">Use my location</span>
-                  </button>
-                  <span class="homebase-status" id="locationStatus" role="status"></span>
-                </div>
-              </div>
-              <div class="home-weather-card" id="homeWeather" aria-live="polite"></div>
-            </div>
-          </section>
+        <div class="hero-foot">
+          <span class="hero-foot-note" id="storageInfo">Saved in this browser</span>
+          <span class="hero-foot-dot" aria-hidden="true"></span>
+          <span class="hero-foot-note">No account, no tracking</span>
         </div>
-
-        <div id="detailsView" hidden></div>
-      </main>
-
-      <!-- ============ CLOSING BAND + FOOTER ============ -->
-      <section class="outro" id="plan" aria-labelledby="planTitle">
-        <div class="outro-art" aria-hidden="true">
-          <span class="outro-ghost">06:10:57:32</span>
-        </div>
-        <div class="outro-inner">
-          <p class="eyebrow">Start the wait</p>
-          <h2 class="outro-title" id="planTitle">The next trip is<br />the best one.</h2>
-          <p class="outro-copy">Pick a destination, set a date, and let the countdown do the rest.</p>
-          <button class="btn btn-ink" type="button" data-action="add-trip">
-            <svg class="icon"><use href="#i-plus" /></svg>
-            <span>Plan a trip</span>
-          </button>
-        </div>
-        <footer class="footer">
-          <div class="footer-brand">
-            <span class="brand-mark"><svg class="icon"><use href="#i-plane" /></svg></span>
-            <div>
-              <p class="footer-name">when is my trip<span class="brand-dot">.</span></p>
-              <p class="footer-note" id="storageInfo">Saved in this browser</p>
-            </div>
-          </div>
-          <div class="footer-links">
-            <button type="button" class="footer-link" data-action="open-sheet" data-sheet="help">
-              <svg class="icon"><use href="#i-help" /></svg><span>How it works</span>
-            </button>
-            <button type="button" class="footer-link" data-action="open-sheet" data-sheet="privacy">
-              <svg class="icon"><use href="#i-shield" /></svg><span>Privacy</span>
-            </button>
-            <button type="button" class="footer-link" data-action="export">
-              <svg class="icon"><use href="#i-download" /></svg><span>Export trips</span>
-            </button>
-            <button type="button" class="footer-link" data-action="import">
-              <svg class="icon"><use href="#i-upload" /></svg><span>Import backup</span>
-            </button>
-          </div>
-          <p class="footer-fine">Place search by Open-Meteo and Photon. Weather by Open-Meteo, reverse geocoding by BigDataCloud. No account, no server, no tracking — your trips stay in this browser.</p>
-        </footer>
       </section>
     </div>
 

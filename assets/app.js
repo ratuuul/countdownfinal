@@ -179,6 +179,7 @@
   let tripModalLastFocus = null;
   let sheetKind = null;
   let sheetLastFocus = null;
+  let boardTab = "upcoming";
   let weatherCache = new Map();
   let timezoneCache = new Map();
   let routePathLength = null;
@@ -788,10 +789,9 @@
     const el = $("#storageInfo");
     if (!el) return;
     const total = state.vacations.length;
-    const upcoming = getUpcoming().length;
     const noun = total === 1 ? "trip" : "trips";
-    const status = storageAvailable ? "saved in this browser" : "memory only";
-    el.textContent = `${total} ${noun}, ${upcoming} upcoming, ${status}`;
+    const status = storageAvailable ? "kept in this browser" : "in memory only right now";
+    el.textContent = total ? `${total} ${noun} ${status}` : storageAvailable ? "Trips stay in this browser" : "Memory only right now";
   }
 
   // ===== WEATHER STATE + HYDRATION =====
@@ -998,7 +998,55 @@
   }
 
   function heroAsideHtml(v) {
-    return `<aside class="hero-aside">${weatherCardHtml(v)}${miniHomeHtml(v)}</aside>`;
+    if (view.type === "detail") {
+      return `<aside class="hero-aside"><div id="detailsView" class="detail-host"></div></aside>`;
+    }
+    return `<aside class="hero-aside">${weatherCardHtml(v)}${boardPanelHtml()}${miniHomeHtml(v)}</aside>`;
+  }
+
+  function boardPanelHtml() {
+    const tabs = [
+      ["upcoming", "Upcoming", `<span class="board-tab-count" id="countInfo"></span>`],
+      ["memories", "Memories", `<span class="board-tab-count" id="pastCount"></span>`],
+      ["home", "Home base", ""],
+    ];
+    return `<section class="board-panel" aria-label="Trips and home base">
+      <div class="board-tabs" role="tablist" aria-label="Trips and home base">
+        ${tabs
+          .map(
+            ([key, label, badge]) =>
+              `<button class="board-tab" type="button" role="tab" data-action="board-tab" data-tab="${key}" id="boardTab-${key}" aria-controls="boardPane-${key}" aria-selected="${boardTab === key}">${label}${badge}</button>`,
+          )
+          .join("")}
+      </div>
+      <div class="board-pane" id="boardPane-upcoming" role="tabpanel" aria-labelledby="boardTab-upcoming"${boardTab === "upcoming" ? "" : " hidden"}>
+        <div id="vacationBoard" class="board-list"></div>
+      </div>
+      <div class="board-pane" id="boardPane-memories" role="tabpanel" aria-labelledby="boardTab-memories"${boardTab === "memories" ? "" : " hidden"}>
+        <div id="archivedGrid" class="past-list"></div>
+      </div>
+      <div class="board-pane board-pane-home" id="boardPane-home" role="tabpanel" aria-labelledby="boardTab-home"${boardTab === "home" ? "" : " hidden"}>
+        <p class="homebase-lead" id="homeLead"></p>
+        <div class="homebase-actions">
+          <button class="btn btn-accent btn-sm" type="button" data-action="refresh-location" id="locationBtn">${icon("i-pin")}<span id="locationBtnLabel">Use my location</span></button>
+          <span class="homebase-status" id="locationStatus" role="status"></span>
+        </div>
+        <div class="home-weather-card" id="homeWeather" aria-live="polite"></div>
+      </div>
+    </section>`;
+  }
+
+  function setBoardTab(tab, focusTab = false) {
+    if (tab !== "upcoming" && tab !== "memories" && tab !== "home") return;
+    boardTab = tab;
+    $$(".board-tab").forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.setAttribute("aria-selected", String(on));
+      if (on && focusTab) b.focus();
+    });
+    $$(".board-pane").forEach((p) => {
+      p.hidden = p.id !== `boardPane-${tab}`;
+    });
   }
 
   function hydrateHeroWeather(v) {
@@ -1011,7 +1059,7 @@
       }
       const current = getActiveTrip();
       if (current && current.id === v.id) {
-        renderHero();
+        render();
       }
     });
   }
@@ -1102,11 +1150,15 @@
           ${sampleTicketHtml()}
           <span class="sample-card-tag">${icon("i-compass")}<span>&nbsp;Sample boarding pass — yours in 30 seconds</span></span>
         </div>
-        <div class="sample-steps">
-          <div class="sample-step"><b>1</b><span><strong>Pick a place.</strong> Search any city on Earth.</span></div>
-          <div class="sample-step"><b>2</b><span><strong>Set a date.</strong> The clock runs to midnight there.</span></div>
-          <div class="sample-step"><b>3</b><span><strong>Watch it close in.</strong> Weather, distance and progress included.</span></div>
-        </div>
+        <section class="board-panel board-panel-empty" aria-label="Home base">
+          <div class="board-panel-head"><span class="postcard-label">Home base</span></div>
+          <p class="homebase-lead" id="homeLead"></p>
+          <div class="homebase-actions">
+            <button class="btn btn-accent btn-sm" type="button" data-action="refresh-location" id="locationBtn">${icon("i-pin")}<span id="locationBtnLabel">Use my location</span></button>
+            <span class="homebase-status" id="locationStatus" role="status"></span>
+          </div>
+          <div class="home-weather-card" id="homeWeather" aria-live="polite"></div>
+        </section>
       </aside>`;
   }
 
@@ -1114,9 +1166,11 @@
     const el = $("#heroContent");
     if (!el) return;
     const active = getActiveTrip();
+    const navLinks = $("#navLinks");
+    if (navLinks) navLinks.hidden = !active;
     el.innerHTML = active ? heroTripHtml(active) : emptyHeroHtml();
     if (active) {
-      hydrateHeroWeather(active);
+      if (view.type !== "detail") hydrateHeroWeather(active);
       updateRoutePlane(isTripPast(active) ? 0 : progressPercent(active), !isTripPast(active));
     } else {
       updateRoutePlane(0, false);
@@ -1149,31 +1203,55 @@
     const d = dateObjFromISO(v.date) || new Date();
     const day = pad(d.getDate());
     const mon = d.toLocaleDateString("en-US", { month: "short" }).toUpperCase();
-    const year = d.getFullYear();
     const { main, sub } = splitDestination(v.destination);
     const km = distanceFromHome(v);
     const percent = progressPercent(v);
-    return `<article class="board-row" data-trip-card data-trip-id="${escapeHtml(v.id)}" tabindex="0" role="button" aria-label="Open trip to ${escapeHtml(v.destination)}">
-      <div class="board-date">
-        <span class="board-day">${day}</span>
-        <span class="board-month">${mon}</span>
-        <span class="board-year">${year}</span>
+    const t = timeRemaining(v);
+    const units = [
+      ["days", "d"],
+      ["hours", "h"],
+      ["minutes", "m"],
+      ["seconds", "s"],
+    ];
+    return `<article class="trip-row" data-trip-card data-trip-id="${escapeHtml(v.id)}" tabindex="0" role="button" aria-label="Open trip to ${escapeHtml(v.destination)}">
+      <div class="trip-date">
+        <span class="trip-day">${day}</span>
+        <span class="trip-mon">${mon}</span>
       </div>
-      <div class="board-main">
-        <h3 class="board-dest">${escapeHtml(main)}${sub ? `<span>, ${escapeHtml(sub)}</span>` : ""}</h3>
-        <div class="board-sub">
-          <span class="board-sub-item">${icon("i-calendar")}<strong>${escapeHtml(weekdayShort(v.date))}</strong></span>
-          <span class="board-sub-item">${icon("i-clock")}<span data-local-clock="${escapeHtml(v.id)}">${escapeHtml(localClockText(v))}</span> local</span>
-          ${km != null ? `<span class="board-sub-item">${icon("i-route")}<strong data-km="${km}">${formatDistance(km)}</strong> from home</span>` : ""}
+      <div class="trip-body">
+        <div class="trip-top">
+          <h3 class="trip-dest">${escapeHtml(main)}${sub ? `<span>, ${escapeHtml(sub)}</span>` : ""}</h3>
+          <div class="trip-count" data-countdown-for="${escapeHtml(v.id)}" aria-label="Time remaining">
+            ${units
+              .map(
+                (u, i) =>
+                  `${i ? `<i aria-hidden="true">:</i>` : ""}<span class="trip-count-cell"><b data-unit="${u[0]}">${pad(t[u[0]])}</b><small>${u[1]}</small></span>`,
+              )
+              .join("")}
+          </div>
+        </div>
+        <div class="trip-sub">
+          <span>${escapeHtml(weekdayShort(v.date))} · ${escapeHtml(formatDateCompact(v.date))}</span>
+          ${km != null ? `<span data-km="${km}">${formatDistance(km)}</span>` : ""}
+        </div>
+        <div class="trip-progress" data-progress-for="${escapeHtml(v.id)}">
+          <div class="progress-track trip-track" role="progressbar" aria-label="Trip progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}">
+            <div class="progress-run" data-progress-run data-empty="${percent <= 0}" style="width:${percent}%">
+              <div class="progress-fill"></div>
+              <span class="progress-knob" aria-hidden="true"></span>
+            </div>
+          </div>
+          <div class="trip-progress-meta">
+            <span data-progress-label>${escapeHtml(progressLabel(v, percent))}</span>
+            <span class="trip-progress-caption" data-progress-caption>${escapeHtml(progressCaption(v, percent))}</span>
+            <span class="trip-progress-pct"><b data-progress-percent>${percent}</b>%</span>
+          </div>
         </div>
       </div>
-      ${boardCountHtml(v)}
-      <div class="board-progress">${progressBlockHtml(v, percent, { showScale: false })}</div>
-      <div class="board-actions">
+      <div class="trip-actions">
         <button class="icon-btn" type="button" data-action="edit-trip" data-id="${escapeHtml(v.id)}" aria-label="Edit trip to ${escapeHtml(v.destination)}" title="Edit">${icon("i-edit")}</button>
-        <button class="icon-btn" type="button" data-action="archive-trip" data-id="${escapeHtml(v.id)}" aria-label="Mark trip as done" title="Mark done">${icon("i-check")}</button>
+        <button class="icon-btn" type="button" data-action="archive-trip" data-id="${escapeHtml(v.id)}" aria-label="Mark trip to ${escapeHtml(v.destination)} as done" title="Mark done">${icon("i-check")}</button>
         <button class="icon-btn is-danger" type="button" data-action="delete-trip" data-id="${escapeHtml(v.id)}" aria-label="Delete trip to ${escapeHtml(v.destination)}" title="Delete">${icon("i-trash")}</button>
-        <button class="icon-btn board-open" type="button" data-action="open-trip" data-id="${escapeHtml(v.id)}" aria-label="Open trip details" title="Open details">${icon("i-arrow-right")}</button>
       </div>
     </article>`;
   }
@@ -1182,50 +1260,49 @@
     const upcoming = getUpcoming();
     const board = $("#vacationBoard");
     const count = $("#countInfo");
-    if (count) {
-      count.textContent = upcoming.length
-        ? `${upcoming.length} ${upcoming.length === 1 ? "trip" : "trips"} on the board`
-        : "Nothing booked yet";
-    }
+    if (count) count.textContent = String(upcoming.length);
     if (!board) return;
     if (!upcoming.length) {
-      board.innerHTML = `<div class="board-empty">
-        <span class="board-empty-icon">${icon("i-plane")}</span>
-        <p>No upcoming trips yet. Add a destination and date and it will show up here with a live countdown.</p>
-        <button class="btn btn-accent" type="button" data-action="add-trip">${icon("i-plus")}<span>Plan a trip</span></button>
+      board.innerHTML = `<div class="pane-empty">
+        <p>No upcoming trips. Add a destination and date and it shows up here with a live countdown.</p>
+        <button class="btn btn-accent btn-sm" type="button" data-action="add-trip">${icon("i-plus")}<span>Plan a trip</span></button>
       </div>`;
       return;
     }
     board.innerHTML = upcoming.map(renderBoardRow).join("");
   }
 
-  // ===== LIST: MEMORIES =====
+  // ===== MEMORIES =====
   function renderPastCard(v) {
     const { main, sub } = splitDestination(v.destination);
     const km = distanceFromHome(v);
-    return `<article class="past-card" data-trip-card data-trip-id="${escapeHtml(v.id)}" tabindex="0" role="button" aria-label="Open past trip to ${escapeHtml(v.destination)}">
-      <span class="past-stamp">Visited</span>
-      <span class="past-date">${escapeHtml(formatDateLong(v.date))}</span>
-      <h3 class="past-dest">${escapeHtml(main)}${sub ? `<span>, ${escapeHtml(sub)}</span>` : ""}</h3>
-      ${v.notes ? `<p class="past-notes">${escapeHtml(v.notes)}</p>` : ""}
-      <div class="past-foot">
-        <span class="past-meta">${km != null ? `${icon("i-route")}<span data-km="${km}">${formatDistance(km)}</span> from home` : `${icon("i-check")}Trip complete`}</span>
-        <div class="past-actions">
-          <button class="icon-btn" type="button" data-action="archive-trip" data-id="${escapeHtml(v.id)}" aria-label="Restore trip" title="Restore">${icon("i-refresh")}</button>
-          <button class="icon-btn is-danger" type="button" data-action="delete-trip" data-id="${escapeHtml(v.id)}" aria-label="Delete trip" title="Delete">${icon("i-trash")}</button>
+    return `<article class="past-row" data-trip-card data-trip-id="${escapeHtml(v.id)}" tabindex="0" role="button" aria-label="Open past trip to ${escapeHtml(v.destination)}">
+      <div class="past-body">
+        <div class="past-top">
+          <span class="past-stamp">Visited</span>
+          <span class="past-date">${escapeHtml(formatDateShort(v.date))}</span>
         </div>
+        <h3 class="past-dest">${escapeHtml(main)}${sub ? `<span>, ${escapeHtml(sub)}</span>` : ""}</h3>
+        ${v.notes ? `<p class="past-notes">${escapeHtml(v.notes)}</p>` : ""}
+        <span class="past-meta">${km != null ? `${icon("i-route")}<span data-km="${km}">${formatDistance(km)}</span> from home` : `${icon("i-check")}Trip complete`}</span>
+      </div>
+      <div class="past-actions">
+        <button class="icon-btn" type="button" data-action="archive-trip" data-id="${escapeHtml(v.id)}" aria-label="Restore trip" title="Restore">${icon("i-refresh")}</button>
+        <button class="icon-btn is-danger" type="button" data-action="delete-trip" data-id="${escapeHtml(v.id)}" aria-label="Delete trip" title="Delete">${icon("i-trash")}</button>
       </div>
     </article>`;
   }
 
   function renderMemories() {
     const past = getPast();
-    const section = $("#memories");
     const grid = $("#archivedGrid");
     const count = $("#pastCount");
-    if (section) section.hidden = !past.length;
+    if (count) count.textContent = String(past.length);
     if (!grid) return;
-    if (count) count.textContent = `${past.length} ${past.length === 1 ? "trip" : "trips"} remembered`;
+    if (!past.length) {
+      grid.innerHTML = `<div class="pane-empty"><p>No past trips yet. Trips move here after their date, or when you mark them done.</p></div>`;
+      return;
+    }
     grid.innerHTML = past.map(renderPastCard).join("");
   }
 
@@ -1362,7 +1439,6 @@
           <span class="fc-hi">${Math.round(hi)}°</span>
           <span class="fc-lo">${Math.round(lo)}°</span>
           <span class="fc-bar" aria-hidden="true"><i style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></i></span>
-          <span class="fc-desc">${escapeHtml(info.label)}</span>
         </div>`;
       })
       .join("");
@@ -1398,11 +1474,9 @@
   function renderDetailsBody() {
     const host = $("#detailsView");
     if (!host) return;
-    const list = $("#listView");
     if (view.type !== "detail") {
       host.hidden = true;
       host.innerHTML = "";
-      if (list) list.hidden = false;
       return;
     }
     const v = getVacation(view.id);
@@ -1410,11 +1484,9 @@
       view = { type: "list", id: null };
       host.hidden = true;
       host.innerHTML = "";
-      if (list) list.hidden = false;
       return;
     }
     host.hidden = false;
-    if (list) list.hidden = true;
     host.dataset.tripId = v.id;
     const { main, sub } = splitDestination(v.destination);
     const km = distanceFromHome(v);
@@ -1434,43 +1506,32 @@
       ],
       ["i-compass", "Timezone", v.timezone || "Not resolved yet"],
     ];
-    host.innerHTML = `<section class="detail-section" aria-label="Trip details">
-      <div class="detail-grid">
-        <div class="detail-card">
-          <div class="detail-card-head">
-            <div>
-              <p class="eyebrow">Your notes</p>
-              <h2 class="detail-card-title">${escapeHtml(shortPlace(v.destination))} game plan</h2>
-            </div>
-          </div>
-          ${v.notes ? `<p class="detail-notes">${escapeHtml(v.notes)}</p>` : `<p class="detail-notes-empty">No notes yet. Add packing lists, booking references or where to eat in Edit trip.</p>`}
-          <div class="detail-actions">
-            <button class="btn btn-ghost" type="button" data-action="go-home">${icon("i-arrow-left")}<span>All trips</span></button>
-            <button class="btn btn-accent" type="button" data-action="edit-trip" data-id="${escapeHtml(v.id)}">${icon("i-edit")}<span>Edit trip</span></button>
-            <button class="btn btn-ghost" type="button" data-action="share-trip" data-id="${escapeHtml(v.id)}">${icon("i-share")}<span>Share countdown</span></button>
-            <button class="btn btn-ghost" type="button" data-action="archive-trip" data-id="${escapeHtml(v.id)}">${icon(v.archived ? "i-refresh" : "i-check")}<span>${v.archived ? "Restore trip" : "Mark as done"}</span></button>
-            <button class="btn btn-danger-ghost" type="button" data-action="delete-trip" data-id="${escapeHtml(v.id)}">${icon("i-trash")}<span>Delete</span></button>
-          </div>
+    host.innerHTML = `<div class="detail-panel" aria-label="Trip details">
+      <div class="detail-panel-head">
+        <div>
+          <p class="eyebrow">Trip notes</p>
+          <h2 class="detail-card-title">${escapeHtml(shortPlace(v.destination))} game plan</h2>
         </div>
-        <div class="detail-card">
-          <div class="detail-card-head">
-            <div>
-              <p class="eyebrow">At a glance</p>
-              <h3 class="detail-card-title">Trip facts</h3>
-            </div>
-          </div>
-          <div class="detail-facts">
-            ${facts
-              .map(
-                (f) =>
-                  `<div class="fact"><span class="fact-icon">${icon(f[0])}</span><div><div class="fact-label">${f[1]}</div><div class="fact-value">${f[2]}</div></div></div>`,
-              )
-              .join("")}
-          </div>
-          ${detailWeatherHtml(v)}
-        </div>
+        <button class="icon-btn" type="button" data-action="go-home" aria-label="Back to all trips" title="All trips">${icon("i-x")}</button>
       </div>
-    </section>`;
+      ${v.notes ? `<p class="detail-notes">${escapeHtml(v.notes)}</p>` : `<p class="detail-notes-empty">No notes yet. Add packing lists, booking references or where to eat in Edit trip.</p>`}
+      <div class="detail-actions">
+        <button class="btn btn-accent btn-sm" type="button" data-action="edit-trip" data-id="${escapeHtml(v.id)}">${icon("i-edit")}<span>Edit trip</span></button>
+        <button class="btn btn-ghost btn-sm" type="button" data-action="share-trip" data-id="${escapeHtml(v.id)}">${icon("i-share")}<span>Share</span></button>
+        <button class="btn btn-ghost btn-sm" type="button" data-action="archive-trip" data-id="${escapeHtml(v.id)}">${icon(v.archived ? "i-refresh" : "i-check")}<span>${v.archived ? "Restore" : "Mark done"}</span></button>
+        <button class="btn btn-danger-ghost btn-sm" type="button" data-action="delete-trip" data-id="${escapeHtml(v.id)}">${icon("i-trash")}<span>Delete</span></button>
+      </div>
+      <div class="postcard-divider">Trip facts</div>
+      <div class="detail-facts">
+        ${facts
+          .map(
+            (f) =>
+              `<div class="fact"><span class="fact-icon">${icon(f[0])}</span><div><div class="fact-label">${f[1]}</div><div class="fact-value">${f[2]}</div></div></div>`,
+          )
+          .join("")}
+      </div>
+      ${detailWeatherHtml(v)}
+    </div>`;
     hydrateDetailWeather(v);
   }
 
@@ -2411,15 +2472,24 @@
         goList(true);
         break;
       case "nav-trips":
-        if (view.type !== "list") goList(false);
-        requestAnimationFrame(() => scrollToSection("trips"));
-        break;
       case "nav-memories":
-        if (view.type !== "list") goList(false);
-        requestAnimationFrame(() => scrollToSection(getPast().length ? "memories" : "trips"));
+      case "nav-home": {
+        const tab = action.slice(4);
+        if (view.type !== "list") {
+          view = { type: "list", id: null };
+          boardTab = tab;
+          render();
+        } else {
+          setBoardTab(tab);
+        }
+        window.scrollTo({ top: 0, behavior: reduceMotion() ? "auto" : "smooth" });
+        break;
+      }
+      case "board-tab":
+        setBoardTab(el.dataset.tab || "upcoming");
         break;
       case "nav-plan":
-        scrollToSection("plan");
+        openModal(null);
         break;
       case "add-trip":
         openModal(null);
@@ -2470,8 +2540,14 @@
           openModal(null);
           break;
         }
-        if (view.type !== "list") goList(false);
-        requestAnimationFrame(() => scrollToSection("trips"));
+        if (view.type !== "list") {
+          view = { type: "list", id: null };
+          boardTab = "upcoming";
+          render();
+        } else {
+          setBoardTab("upcoming");
+        }
+        window.scrollTo({ top: 0, behavior: reduceMotion() ? "auto" : "smooth" });
         break;
       }
       case "refresh-location":
