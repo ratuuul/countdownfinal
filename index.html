@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#f5efe3" />
+    <meta name="theme-color" content="#0a1530" />
     <title>When Is My Trip | Vacation countdown, destination weather and distance</title>
     <meta
       name="description"
@@ -26,12 +26,12 @@
         document.documentElement.dataset.theme = theme;
       })();
     </script>
-    <link rel="preload" href="assets/fonts/OverusedGrotesk-VF.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="assets/fonts/BricolageGrotesque-VF.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="assets/styles.css" />
     <script src="assets/app.js" defer></script>
   </head>
   <body>
-    <a class="skip-link" href="#main">Skip to content</a>
+    <a class="skip-link" href="#heroContent">Skip to content</a>
 
     <!-- Icon sprite: 24x24, 1.5px stroke, round caps -->
     <svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0">
@@ -82,12 +82,76 @@
     </svg>
 
     <div class="app" id="app">
-      <!-- ============ HERO (sunrise / day / dusk / night sky per destination) ============ -->
+      <!-- ============ ONE SECTION: Notion-style navy hero band + embedded workspace ============ -->
       <section class="hero sky-dusk" id="heroSection" aria-labelledby="heroTitle">
         <div class="hero-sky" aria-hidden="true">
           <div class="hero-orb"></div>
           <div class="hero-clouds"></div>
-          <div class="hero-stars"></div>
+        <svg class="hero-mesh" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+          <g transform="translate(30 90) rotate(-7 240 220)">
+          <path d="M-30 30C90 -28 190 88 300 30s130 -46 230 8" />
+          <path d="M-30 76C90 122 190 30 300 76s130 37 230 8" />
+          <path d="M-30 122C90 64 190 180 300 122s130 -46 230 8" />
+          <path d="M-30 168C90 214 190 122 300 168s130 37 230 8" />
+          <path d="M-30 214C90 156 190 272 300 214s130 -46 230 8" />
+          <path d="M-30 260C90 306 190 214 300 260s130 37 230 8" />
+          <path d="M-30 306C90 248 190 364 300 306s130 -46 230 8" />
+          <path d="M-20 -30c52 120 -52 260 18 500" />
+          <path d="M42 -30c-40 120 40 260 18 500" />
+          <path d="M104 -30c52 120 -52 260 18 500" />
+          <path d="M166 -30c-40 120 40 260 18 500" />
+          <path d="M228 -30c52 120 -52 260 18 500" />
+          <path d="M290 -30c-40 120 40 260 18 500" />
+          <path d="M352 -30c52 120 -52 260 18 500" />
+          <path d="M414 -30c-40 120 40 260 18 500" />
+          </g>
+          <g transform="translate(905 440) rotate(12 240 220) scale(1.04)" class="mesh-accent">
+          <path d="M-30 30C90 -28 190 88 300 30s130 -46 230 8" />
+          <path d="M-30 76C90 122 190 30 300 76s130 37 230 8" />
+          <path d="M-30 122C90 64 190 180 300 122s130 -46 230 8" />
+          <path d="M-30 168C90 214 190 122 300 168s130 37 230 8" />
+          <path d="M-30 214C90 156 190 272 300 214s130 -46 230 8" />
+          <path d="M-30 260C90 306 190 214 300 260s130 37 230 8" />
+          <path d="M-30 306C90 248 190 364 300 306s130 -46 230 8" />
+          <path d="M-20 -30c52 120 -52 260 18 500" />
+          <path d="M42 -30c-40 120 40 260 18 500" />
+          <path d="M104 -30c52 120 -52 260 18 500" />
+          <path d="M166 -30c-40 120 40 260 18 500" />
+          <path d="M228 -30c52 120 -52 260 18 500" />
+          <path d="M290 -30c-40 120 40 260 18 500" />
+          <path d="M352 -30c52 120 -52 260 18 500" />
+          <path d="M414 -30c-40 120 40 260 18 500" />
+          </g>
+          <g transform="translate(1120 -50) rotate(-16 240 220) scale(0.6)">
+          <path d="M-30 30C90 -28 190 88 300 30s130 -46 230 8" />
+          <path d="M-30 76C90 122 190 30 300 76s130 37 230 8" />
+          <path d="M-30 122C90 64 190 180 300 122s130 -46 230 8" />
+          <path d="M-30 168C90 214 190 122 300 168s130 37 230 8" />
+          <path d="M-30 214C90 156 190 272 300 214s130 -46 230 8" />
+          <path d="M-30 260C90 306 190 214 300 260s130 37 230 8" />
+          <path d="M-30 306C90 248 190 364 300 306s130 -46 230 8" />
+          <path d="M-20 -30c52 120 -52 260 18 500" />
+          <path d="M42 -30c-40 120 40 260 18 500" />
+          <path d="M104 -30c52 120 -52 260 18 500" />
+          <path d="M166 -30c-40 120 40 260 18 500" />
+          <path d="M228 -30c52 120 -52 260 18 500" />
+          <path d="M290 -30c-40 120 40 260 18 500" />
+          <path d="M352 -30c52 120 -52 260 18 500" />
+          <path d="M414 -30c-40 120 40 260 18 500" />
+          </g>
+        </svg>
+          <div class="hero-stars">
+            <span class="sky-dot dot-a"></span>
+            <span class="sky-dot dot-b"></span>
+            <span class="sky-dot dot-c is-square"></span>
+            <span class="sky-dot dot-d"></span>
+            <span class="sky-dot dot-e"></span>
+            <span class="sky-dot dot-f"></span>
+            <span class="sky-dot dot-g"></span>
+            <span class="sky-dot dot-h is-square"></span>
+            <span class="sky-dot dot-i"></span>
+            <span class="sky-dot dot-j is-square"></span>
+          </div>
           <div class="hero-grain"></div>
         </div>
 
@@ -152,7 +216,7 @@
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
         <div class="modal-head">
           <div>
-            <p class="eyebrow" id="modalEyebrow">New boarding pass</p>
+            <p class="eyebrow" id="modalEyebrow">New trip</p>
             <h2 id="modalTitle">Plan a trip</h2>
           </div>
           <button class="icon-btn" type="button" data-action="close-modal" aria-label="Close dialog">

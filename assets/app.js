@@ -205,7 +205,7 @@
       );
     }
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", theme === "dark" ? "#0f1214" : "#f5efe3");
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#060b1c" : "#0a1530");
   }
 
   function setTheme(next) {
@@ -983,27 +983,6 @@
     </div>`;
   }
 
-  function miniHomeHtml(v) {
-    const loc = getSavedLocation();
-    if (!loc) return "";
-    const km = distanceFromHome(v);
-    return `<div class="mini-home">
-      <span class="mini-home-icon">${icon("i-home")}</span>
-      <div class="mini-home-text">
-        <div class="mini-home-title">From ${escapeHtml(loc.district || "home")}</div>
-        <div class="mini-home-meta">${km != null ? `<span data-km="${km}">${formatDistance(km)}</span> to ${escapeHtml(shortPlace(v.destination))}` : "Home base saved"}</div>
-      </div>
-      <button class="icon-btn" type="button" data-action="refresh-location" aria-label="Update home location">${icon("i-refresh")}</button>
-    </div>`;
-  }
-
-  function heroAsideHtml(v) {
-    if (view.type === "detail") {
-      return `<aside class="hero-aside"><div id="detailsView" class="detail-host"></div></aside>`;
-    }
-    return `<aside class="hero-aside">${weatherCardHtml(v)}${boardPanelHtml()}${miniHomeHtml(v)}</aside>`;
-  }
-
   function boardPanelHtml() {
     const tabs = [
       ["upcoming", "Upcoming", `<span class="board-tab-count" id="countInfo"></span>`],
@@ -1071,18 +1050,21 @@
     const t = past ? { days: 0, hours: 0, minutes: 0, seconds: 0 } : timeRemaining(v);
     const percent = progressPercent(v);
     const { main, sub } = splitDestination(v.destination);
-    const title = `${escapeHtml(main)}${sub ? `<span class="hero-place-sub">${escapeHtml(sub)}</span>` : ""}`;
+    const title = `${escapeHtml(main)}${sub ? `<span class="hero-place-sub">, ${escapeHtml(sub)}</span>` : ""}`;
     const lt = getLocalTimeInfo(v.timezone || null);
     const km = distanceFromHome(v);
     const kicker = past ? "Trip memory" : detailMode ? "Trip details" : "Next departure";
     const actions = detailMode
       ? `<button class="btn btn-hero" type="button" data-action="go-home">${icon("i-arrow-left")}<span>All trips</span></button>
-         <button class="btn btn-on-sky" type="button" data-action="edit-trip" data-id="${v.id}">${icon("i-edit")}<span>Edit trip</span></button>
-         <button class="icon-btn share-mobile" type="button" data-action="share-trip" data-id="${v.id}" aria-label="Share countdown">${icon("i-share")}</button>`
+         <button class="btn btn-on-sky" type="button" data-action="share-trip" data-id="${v.id}">${icon("i-share")}<span>Share</span></button>`
       : `<button class="btn btn-hero" type="button" data-action="open-trip" data-id="${v.id}">${icon("i-arrow-right")}<span>Open trip</span></button>
          <button class="btn btn-on-sky" type="button" data-action="edit-trip" data-id="${v.id}">${icon("i-edit")}<span>Edit</span></button>
          <button class="icon-btn share-mobile" type="button" data-action="share-trip" data-id="${v.id}" aria-label="Share countdown">${icon("i-share")}</button>`;
-    return `<div class="hero-copy">
+    const side = detailMode
+      ? `<aside class="ws-side ws-side-detail" aria-label="Trip details"><div id="detailsView" class="detail-host"></div></aside>`
+      : `<section class="ws-weather" aria-label="Destination weather">${weatherCardHtml(v)}</section>
+        <section class="ws-board" aria-label="Trips">${boardPanelHtml()}</section>`;
+    return `<div class="hero-head">
         <span class="hero-kicker">${kicker}</span>
         <h1 class="hero-title" id="heroTitle">${title}</h1>
         <div class="hero-meta">
@@ -1092,12 +1074,16 @@
           ${v.timezone ? `<span class="hero-meta-sep"></span><span class="hero-meta-item">${icon("i-globe")}${escapeHtml(timeZoneLabel(v.timezone))}</span>` : ""}
           ${km != null ? `<span class="hero-meta-sep"></span><span class="hero-meta-item">${icon("i-route")}<strong data-km="${km}">${formatDistance(km)}</strong> from home</span>` : ""}
         </div>
-        ${ticketHtml(v, t)}
-        <div class="journey">${progressBlockHtml(v, percent, { showScale: true })}</div>
-        ${v.notes ? `<p class="hero-notes">${escapeHtml(v.notes)}</p>` : ""}
-        <div class="hero-actions">${actions}</div>
       </div>
-      ${heroAsideHtml(v)}`;
+      <div class="workspace${detailMode ? " workspace-detail" : ""}">
+        <div class="ws-main">
+          ${ticketHtml(v, t)}
+          <div class="journey">${progressBlockHtml(v, percent, { showScale: true })}</div>
+          ${v.notes ? `<p class="hero-notes">${escapeHtml(v.notes)}</p>` : ""}
+          <div class="hero-actions">${actions}</div>
+        </div>
+        ${side}
+      </div>`;
   }
 
   function sampleTicketHtml() {
@@ -1133,7 +1119,7 @@
           `<button class="quick-chip" type="button" data-action="quick-dest" data-city="${escapeHtml(name)}">${escapeHtml(name)}</button>`,
       )
       .join("");
-    return `<div class="hero-copy">
+    return `<div class="hero-head hero-head-empty">
         <span class="hero-kicker">Nothing on the board</span>
         <h1 class="hero-title" id="heroTitle">Where to next?</h1>
         <p class="hero-lead">Pick a destination and a date. We'll count down to midnight there, show the weather for your trip day, and tell you how far it is from home.</p>
@@ -1145,21 +1131,25 @@
           <div class="quick-chips">${chips}</div>
         </div>
       </div>
-      <aside class="hero-aside">
-        <div class="sample-card">
-          ${sampleTicketHtml()}
-          <span class="sample-card-tag">${icon("i-compass")}<span>&nbsp;Sample boarding pass — yours in 30 seconds</span></span>
-        </div>
-        <section class="board-panel board-panel-empty" aria-label="Home base">
-          <div class="board-panel-head"><span class="postcard-label">Home base</span></div>
-          <p class="homebase-lead" id="homeLead"></p>
-          <div class="homebase-actions">
-            <button class="btn btn-accent btn-sm" type="button" data-action="refresh-location" id="locationBtn">${icon("i-pin")}<span id="locationBtnLabel">Use my location</span></button>
-            <span class="homebase-status" id="locationStatus" role="status"></span>
+      <div class="workspace workspace-empty">
+        <div class="ws-main ws-main-sample">
+          <div class="sample-card">
+            ${sampleTicketHtml()}
+            <span class="sample-card-tag">${icon("i-compass")}<span>Sample countdown — yours in 30 seconds</span></span>
           </div>
-          <div class="home-weather-card" id="homeWeather" aria-live="polite"></div>
-        </section>
-      </aside>`;
+        </div>
+        <aside class="ws-side ws-side-empty" aria-label="Home base">
+          <section class="board-panel board-panel-empty" aria-label="Home base">
+            <div class="board-panel-head"><span class="postcard-label">Home base</span></div>
+            <p class="homebase-lead" id="homeLead"></p>
+            <div class="homebase-actions">
+              <button class="btn btn-accent btn-sm" type="button" data-action="refresh-location" id="locationBtn">${icon("i-pin")}<span id="locationBtnLabel">Use my location</span></button>
+              <span class="homebase-status" id="locationStatus" role="status"></span>
+            </div>
+            <div class="home-weather-card" id="homeWeather" aria-live="polite"></div>
+          </section>
+        </aside>
+      </div>`;
   }
 
   function renderHero() {
@@ -1882,7 +1872,7 @@
     if (tripId) tripId.value = vacation ? vacation.id : "";
     const eyebrow = $("#modalEyebrow");
     const title = $("#modalTitle");
-    if (eyebrow) eyebrow.textContent = vacation ? "Edit boarding pass" : "New boarding pass";
+    if (eyebrow) eyebrow.textContent = vacation ? "Edit trip" : "New trip";
     if (title) title.textContent = vacation ? "Edit trip" : "Plan a trip";
     if (btn) btn.textContent = vacation ? "Save changes" : "Save trip";
     setDestStatus("Type at least 2 letters, then pick a place.");
