@@ -5867,3 +5867,257 @@ code {
     flex: none;
   }
 }
+
+/* ==========================================================================
+   V4: floating pill navigation + 12-hour clock-friendly top spacing
+   ========================================================================== */
+
+:root[data-theme="light"] {
+  --nav-glass: rgba(255, 255, 255, 0.92);
+  --nav-glass-border: rgba(255, 255, 255, 0.6);
+  --nav-glass-hi: rgba(255, 255, 255, 0.7);
+}
+
+:root[data-theme="dark"] {
+  --nav-glass: rgba(11, 17, 36, 0.9);
+  --nav-glass-border: rgba(255, 255, 255, 0.14);
+  --nav-glass-hi: rgba(255, 255, 255, 0.1);
+}
+
+.nav {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  z-index: 70;
+  width: max-content;
+  max-width: calc(100vw - 48px);
+  height: 58px;
+  padding: 0 12px 0 20px;
+  gap: clamp(18px, 2.6vw, 44px);
+  border: 1px solid var(--nav-glass-border);
+  border-radius: var(--r-full);
+  background: var(--nav-glass);
+  box-shadow:
+    0 22px 48px -18px rgba(3, 7, 20, 0.62),
+    0 6px 16px -6px rgba(3, 7, 20, 0.34),
+    inset 0 1px 0 var(--nav-glass-hi);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  transform: translateX(-50%);
+  transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.nav-links {
+  margin: 0;
+  gap: 4px;
+}
+
+.nav-links a {
+  padding: 7px 13px;
+  border-radius: var(--r-full);
+}
+
+.nav-actions {
+  margin-left: 0;
+  gap: 8px;
+}
+
+.nav-chip {
+  border-radius: var(--r-full);
+}
+
+.nav .btn-hero-solid {
+  border-radius: var(--r-md);
+  min-height: 38px;
+}
+
+/* Reserve room under the fixed pill so nothing overlaps the headline */
+.hero-inner {
+  padding-top: 86px;
+}
+
+.hero-foot {
+  padding-bottom: max(80px, calc(env(safe-area-inset-bottom) + 64px));
+}
+
+@media (min-width: 1101px) {
+  .hero-inner {
+    padding-top: 88px;
+  }
+}
+
+@media (min-width: 1101px) and (max-height: 840px) {
+  .nav {
+    top: max(10px, env(safe-area-inset-top));
+    height: 52px;
+    padding: 0 10px 0 16px;
+    gap: clamp(18px, 2.4vw, 36px);
+  }
+
+  .nav-chip {
+    height: 34px;
+  }
+
+  .nav-chip-round {
+    width: 34px;
+    min-width: 34px;
+  }
+
+  .nav .btn-hero-solid {
+    min-height: 36px;
+    padding: 7px 13px;
+  }
+
+  .hero-inner {
+    padding-top: 76px;
+  }
+
+  .hero-foot {
+    padding-bottom: 70px;
+  }
+}
+
+@media (min-width: 1101px) and (max-height: 760px) {
+  .nav {
+    top: max(8px, env(safe-area-inset-top));
+    height: 48px;
+  }
+
+  .nav-chip {
+    height: 32px;
+  }
+
+  .nav-chip-round {
+    width: 32px;
+    min-width: 32px;
+  }
+
+  .nav .btn-hero-solid {
+    min-height: 34px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+
+  .hero-inner {
+    padding-top: 68px;
+  }
+
+  .hero-foot {
+    padding-bottom: 64px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .nav {
+    max-width: calc(100vw - 32px);
+    height: 56px;
+    padding: 0 10px 0 16px;
+    gap: 16px;
+  }
+
+  .hero-inner {
+    padding-top: 84px;
+  }
+}
+
+@media (max-width: 720px) {
+  .nav {
+    top: max(10px, env(safe-area-inset-top));
+    width: calc(100vw - 24px);
+    max-width: none;
+    height: 52px;
+    padding: 0 8px 0 10px;
+    gap: 8px;
+    justify-content: space-between;
+  }
+
+  .brand {
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .brand-mark {
+    width: 29px;
+    height: 29px;
+  }
+
+  .brand-mark .icon {
+    width: 15px;
+    height: 15px;
+  }
+
+  .brand-name {
+    font-size: 14px;
+  }
+
+  .nav-actions {
+    margin-left: auto;
+    gap: 5px;
+  }
+
+  .nav-chip {
+    min-width: 33px;
+    height: 32px;
+    padding: 0 8px;
+    font-size: 10.5px;
+  }
+
+  .nav-chip-round {
+    width: 32px;
+    min-width: 32px;
+  }
+
+  .nav-chip-round .icon {
+    width: 15px;
+    height: 15px;
+  }
+
+  .nav .btn-hero-solid {
+    min-height: 34px;
+    padding: 6px 10px;
+    gap: 5px;
+    font-size: 12.5px;
+  }
+
+  .nav .btn-hero-solid .icon {
+    width: 14px;
+    height: 14px;
+  }
+
+  .hero-inner {
+    padding-top: 74px;
+  }
+}
+
+@media (max-width: 380px) {
+  .nav {
+    width: calc(100vw - 16px);
+    padding: 0 7px 0 9px;
+  }
+
+  .nav .btn-hero-solid {
+    padding: 6px 9px;
+  }
+}
+
+@media print {
+  .nav {
+    display: none !important;
+  }
+}
+
+/* Tighten the empty state on tablet so it still sits inside one screen */
+@media (max-width: 1100px) {
+  .hero:has(.workspace-empty) .hero-inner {
+    gap: 12px;
+    padding-top: 70px;
+  }
+}
+
+@media (max-width: 720px) {
+  .hero:has(.workspace-empty) .hero-inner {
+    padding-top: 70px;
+  }
+}

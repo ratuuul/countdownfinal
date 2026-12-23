@@ -278,6 +278,14 @@
     return ts;
   }
 
+  function twelveHour(hour24, minute) {
+    const h = Number(hour24);
+    const m = Number(minute);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return `${pad(hour24)}:${pad(minute)}`;
+    const h12 = h % 12 || 12;
+    return `${h12}:${pad(m)} ${h < 12 ? "AM" : "PM"}`;
+  }
+
   function getLocalTimeInfo(timeZone) {
     const now = new Date();
     try {
@@ -286,18 +294,21 @@
       const fmt = new Intl.DateTimeFormat("en-US", opts);
       const parts = {};
       for (const part of fmt.formatToParts(now)) parts[part.type] = part.value;
+      const hour = Number(parts.hour) % 24;
+      const minute = Number(parts.minute);
       return {
-        hour: Number(parts.hour),
-        minute: Number(parts.minute),
-        time: `${parts.hour}:${parts.minute}`,
+        hour,
+        minute,
+        time: twelveHour(hour, minute),
         weekday: parts.weekday,
       };
     } catch (err) {
       const h = now.getHours();
+      const m = now.getMinutes();
       return {
         hour: h,
-        minute: now.getMinutes(),
-        time: `${pad(h)}:${pad(now.getMinutes())}`,
+        minute: m,
+        time: twelveHour(h, m),
         weekday: now.toLocaleDateString("en-US", { weekday: "long" }),
       };
     }
@@ -964,7 +975,7 @@
         </div>`;
       })
       .join("");
-    const updated = new Date(st.time || Date.now()).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+    const updated = new Date(st.time || Date.now()).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
     return `<div class="weather-card">
       <div class="weather-top">
         ${postcardHead(v, "Destination weather")}
