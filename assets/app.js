@@ -11,17 +11,13 @@
   const icon = (name, cls = "icon") =>
     `<svg class="${cls}" aria-hidden="true"><use href="#${name}"></use></svg>`;
 
+  const reduceMotion = () =>
+    Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
   function escapeHtml(value) {
     return String(value ?? "").replace(
       /[&<>"']/g,
-      (c) =>
-        ({
-          "&": "&amp;",
-          "<": "&lt;",
-          ">": "&gt;",
-          '"': "&quot;",
-          "'": "&#39;",
-        })[c],
+      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
     );
   }
 
@@ -127,6 +123,7 @@
             (v) =>
               v &&
               typeof v.destination === "string" &&
+              v.destination.trim() &&
               typeof v.date === "string" &&
               v.date,
           )
@@ -136,14 +133,9 @@
     if (state.settings.theme !== "light" && state.settings.theme !== "dark") {
       state.settings.theme = null;
     }
-    state.settings.distanceUnit =
-      state.settings.distanceUnit === "mi" ? "mi" : "km";
+    state.settings.distanceUnit = state.settings.distanceUnit === "mi" ? "mi" : "km";
     const loc = state.settings.currentLocation;
-    if (
-      loc &&
-      Number.isFinite(Number(loc.lat)) &&
-      Number.isFinite(Number(loc.lon))
-    ) {
+    if (loc && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lon))) {
       state.settings.currentLocation = {
         lat: Number(loc.lat),
         lon: Number(loc.lon),
@@ -169,6 +161,7 @@
   let userPlace = "";
   let selectedPlace = null;
   let suggestions = [];
+  let lastSuggestionQuery = "";
   let activeSuggestion = -1;
   let searchController = null;
   let searchTimer = null;
@@ -176,6 +169,7 @@
   let countdownTimer = null;
   let toastTimer = null;
   let locationBusy = false;
+  let locationPromise = null;
   let locError = "";
   let homeData = null;
   let homeWeatherLoading = false;
@@ -183,15 +177,18 @@
   let confirmResolver = null;
   let confirmLastFocus = null;
   let tripModalLastFocus = null;
+  let sheetKind = null;
+  let sheetLastFocus = null;
   let weatherCache = new Map();
+  let timezoneCache = new Map();
+  let routePathLength = null;
 
   // ===== THEME =====
   function preferredTheme() {
     if (state.settings.theme === "light" || state.settings.theme === "dark") {
       return state.settings.theme;
     }
-    return window.matchMedia &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
       ? "dark"
       : "light";
   }
@@ -207,14 +204,18 @@
       );
     }
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", theme === "dark" ? "#0b0a16" : "#1b1938");
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#0f1214" : "#f5efe3");
+  }
+
+  function setTheme(next) {
+    state.settings.theme = next === "light" || next === "dark" ? next : null;
+    saveState();
+    applyTheme();
+    refreshSheetIfOpen("set-theme");
   }
 
   function toggleTheme() {
-    const next = preferredTheme() === "dark" ? "light" : "dark";
-    state.settings.theme = next;
-    saveState();
-    applyTheme();
+    setTheme(preferredTheme() === "dark" ? "light" : "dark");
   }
 
   function applyUnit() {
@@ -243,9 +244,7 @@
         second: "2-digit",
       });
       const map = {};
-      for (const part of dtf.formatToParts(new Date(timestamp))) {
-        map[part.type] = part.value;
-      }
+      for (const part of dtf.formatToParts(new Date(timestamp))) map[part.type] = part.value;
       const asUTC = Date.UTC(
         Number(map.year),
         Number(map.month) - 1,
@@ -275,12 +274,7 @@
   function getLocalTimeInfo(timeZone) {
     const now = new Date();
     try {
-      const opts = {
-        hourCycle: "h23",
-        hour: "2-digit",
-        minute: "2-digit",
-        weekday: "long",
-      };
+      const opts = { hourCycle: "h23", hour: "2-digit", minute: "2-digit", weekday: "long" };
       if (timeZone) opts.timeZone = timeZone;
       const fmt = new Intl.DateTimeFormat("en-US", opts);
       const parts = {};
@@ -297,50 +291,73 @@
         hour: h,
         minute: now.getMinutes(),
         time: `${pad(h)}:${pad(now.getMinutes())}`,
-        weekday: now.toLocaleDateString(undefined, { weekday: "long" }),
+        weekday: now.toLocaleDateString("en-US", { weekday: "long" }),
       };
     }
   }
 
   function timeZoneLabel(tz) {
-    if (!tz) return "Local time";
+    if (!tz) return "";
     const tail = tz.split("/").pop() || tz;
     return tail.replace(/_/g, " ");
   }
 
+  function dateObjFromISO(dateStr) {
+    const [y, m, d] = String(dateStr || "").split("-").map(Number);
+    if (!y || !m || !d) return null;
+    return new Date(y, m - 1, d, 12, 0, 0);
+  }
+
   function formatDateLong(dateStr) {
-    const d = new Date(`${dateStr}T12:00:00`);
-    if (Number.isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString(undefined, {
-      weekday: "long",
-      month: "long",
-      day: "numeric",
-      year: "numeric",
-    });
+    const d = dateObjFromISO(dateStr);
+    if (!d) return dateStr;
+    return d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
   }
 
   function formatDateShort(dateStr) {
-    const d = new Date(`${dateStr}T12:00:00`);
-    if (Number.isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const d = dateObjFromISO(dateStr);
+    if (!d) return dateStr;
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
   }
 
   function formatDateCompact(dateStr) {
-    const d = new Date(`${dateStr}T12:00:00`);
-    if (Number.isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString(undefined, {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
+    const d = dateObjFromISO(dateStr);
+    if (!d) return dateStr;
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
   }
 
   function weekdayShort(dateStr) {
-    const d = new Date(`${dateStr}T12:00:00`);
-    if (Number.isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString(undefined, { weekday: "short" });
+    const d = dateObjFromISO(dateStr);
+    if (!d) return dateStr;
+    return d.toLocaleDateString("en-US", { weekday: "short" });
   }
 
+  function addDaysISO(days) {
+    const d = new Date();
+    d.setDate(d.getDate() + Number(days || 0));
+    return localISODate(d);
+  }
+
+  function forecastOpenDate(tripDate) {
+    const [y, m, d] = String(tripDate).split("-").map(Number);
+    if (!y || !m || !d) return tripDate;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    dt.setUTCDate(dt.getUTCDate() - 15);
+    return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+  }
+
+  function splitDestination(destination) {
+    const raw = String(destination || "").trim();
+    const idx = raw.indexOf(",");
+    if (idx === -1) return { main: raw, sub: "" };
+    return { main: raw.slice(0, idx).trim(), sub: raw.slice(idx + 1).trim() };
+  }
+
+  function shortPlace(destination) {
+    return splitDestination(destination).main;
+  }
+
+  // ===== COUNTDOWN / PROGRESS =====
   function targetTimestamp(v) {
     return destinationMidnight(v.date, v.timezone || null);
   }
@@ -359,14 +376,15 @@
     if (v.archived) return 100;
     const target = targetTimestamp(v);
     if (Date.now() >= target) return 100;
-    let created = new Date(v.startAt || Date.now()).getTime();
-    if (!Number.isFinite(created)) {
+    let created = new Date(v.startAt || 0).getTime();
+    if (!Number.isFinite(created) || !created) {
       created = new Date(`${v.createdAt || localISODate()}T00:00:00`).getTime();
     }
-    if (!Number.isFinite(created) || created >= target) created = Date.now() - 1;
+    if (!Number.isFinite(created) || created >= target) created = Math.max(0, Date.now() - 86400000);
     const total = Math.max(target - created, 1);
     const elapsed = Math.min(Math.max(Date.now() - created, 0), total);
-    return Math.round((elapsed / total) * 100);
+    // Never report 100% while the countdown is still running.
+    return Math.max(0, Math.min(99, Math.round((elapsed / total) * 100)));
   }
 
   function progressLabel(v, percent) {
@@ -412,10 +430,13 @@
     return getUpcoming()[0] || null;
   }
 
+  function isTripPast(v) {
+    return v.archived || v.date < localISODate();
+  }
+
   function skyPeriodForTrip(v) {
     if (!v) return "dusk";
-    const info = getLocalTimeInfo(v.timezone || null);
-    const h = info.hour;
+    const h = getLocalTimeInfo(v.timezone || null).hour;
     if (h >= 5 && h < 8) return "dawn";
     if (h >= 8 && h < 17) return "day";
     if (h >= 17 && h < 20) return "dusk";
@@ -431,6 +452,33 @@
     hero.classList.add(next);
   }
 
+  function updateRoutePlane(percent, visible) {
+    const path = $("#heroRoutePath");
+    const marker = $("#heroPlaneMarker");
+    if (!path || !marker) return;
+    if (!visible) {
+      marker.style.opacity = "0";
+      return;
+    }
+    if (routePathLength == null) {
+      try {
+        routePathLength = path.getTotalLength();
+      } catch (err) {
+        return;
+      }
+    }
+    if (!Number.isFinite(routePathLength) || routePathLength <= 0) return;
+    const p = Math.max(0, Math.min(1, percent / 100));
+    let pt;
+    try {
+      pt = path.getPointAtLength(routePathLength * p);
+    } catch (err) {
+      return;
+    }
+    marker.style.opacity = "1";
+    marker.style.transform = `translate(${pt.x}px, ${pt.y}px)`;
+  }
+
   // ===== DISTANCE =====
   function haversine(lat1, lon1, lat2, lon2) {
     const R = 6371;
@@ -439,18 +487,15 @@
     const dLon = toRad(lon2 - lon1);
     const a =
       Math.sin(dLat / 2) ** 2 +
-      Math.cos(toRad(lat1)) *
-        Math.cos(toRad(lat2)) *
-        Math.sin(dLon / 2) ** 2;
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c;
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
   function formatDistance(km) {
     const useMiles = state.settings.distanceUnit === "mi";
     const value = useMiles ? km * 0.621371 : km;
     const rounded = value < 10 ? Math.round(value * 10) / 10 : Math.round(value);
-    return `${rounded.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${useMiles ? "mi" : "km"}`;
+    return `${rounded.toLocaleString("en-US", { maximumFractionDigits: 1 })} ${useMiles ? "mi" : "km"}`;
   }
 
   function getSavedLocation() {
@@ -461,37 +506,24 @@
     return null;
   }
 
-  function distanceChipHtml(v) {
+  function distanceFromHome(v) {
     const loc = getSavedLocation();
-    if (!loc) {
-      return `<span class="chip">${icon("i-route")}<span>Distance needs location</span></span>`;
-    }
-    const km = haversine(loc.lat, loc.lon, v.lat, v.lon);
-    return `<span class="chip">${icon("i-route")}<span><strong data-km="${km}">${formatDistance(km)}</strong> from home</span></span>`;
-  }
-
-  function distancePillHtml(v) {
-    const loc = getSavedLocation();
-    if (!loc) return "";
-    const km = haversine(loc.lat, loc.lon, v.lat, v.lon);
-    return `<span class="meta-pill">${icon("i-route")}<span data-km="${km}">${formatDistance(km)}</span></span>`;
+    if (!loc) return null;
+    return haversine(loc.lat, loc.lon, v.lat, v.lon);
   }
 
   // ===== WEATHER =====
   function weatherInfo(code, isDay = true) {
     const c = Number(code);
+    if (!Number.isFinite(c)) return { label: "Weather", icon: "w-cloud" };
     if (c === 0) return { label: "Clear sky", icon: isDay ? "w-sun" : "w-moon" };
     if (c === 1) return { label: "Mainly clear", icon: isDay ? "w-sun" : "w-moon" };
-    if (c === 2)
-      return { label: "Partly cloudy", icon: isDay ? "w-partly" : "w-partly-night" };
+    if (c === 2) return { label: "Partly cloudy", icon: isDay ? "w-partly" : "w-partly-night" };
     if (c === 3) return { label: "Overcast", icon: "w-cloud" };
     if (c === 45 || c === 48) return { label: "Fog", icon: "w-fog" };
     if ([51, 53, 55, 56, 57].includes(c)) return { label: "Drizzle", icon: "w-drizzle" };
     if ([61, 63, 65, 66, 67, 80, 81, 82].includes(c)) {
-      return {
-        label: [80, 81, 82].includes(c) ? "Rain showers" : "Rain",
-        icon: "w-rain",
-      };
+      return { label: [80, 81, 82].includes(c) ? "Rain showers" : "Rain", icon: "w-rain" };
     }
     if ([71, 73, 75, 77, 85, 86].includes(c)) return { label: "Snow", icon: "w-snow" };
     if ([95, 96, 99].includes(c)) return { label: "Thunderstorm", icon: "w-storm" };
@@ -547,77 +579,186 @@
     return bundle;
   }
 
-  // ===== GEOCODING =====
-  function normalizeOpenMeteoResult(r) {
-    const name = r.name || "";
-    const admin = r.admin1 || "";
-    const country = r.country || "";
-    const label = [name, country].filter(Boolean).join(", ");
+  async function resolveTimezone(lat, lon) {
+    const key = `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`;
+    if (timezoneCache.has(key)) return timezoneCache.get(key);
+    try {
+      const data = await fetchJson(
+        `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}` +
+          `&longitude=${encodeURIComponent(lon)}&current=temperature_2m&timezone=auto&forecast_days=1`,
+        { timeout: 8000 },
+      );
+      const tz = data && data.timezone ? String(data.timezone) : null;
+      timezoneCache.set(key, tz);
+      return tz;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function forecastWindow(daily, tripDate) {
+    if (!daily || !Array.isArray(daily.time) || !daily.time.length) return null;
+    const n = daily.time.length;
+    const idx = daily.time.indexOf(tripDate);
+    if (idx >= 0) {
+      const start = Math.max(0, Math.min(idx - 2, n - 5));
+      const days = [];
+      for (let i = start; i < Math.min(start + 5, n); i += 1) days.push(i);
+      return { label: "Around your trip day", note: "High / low °C", days };
+    }
+    return {
+      label: "Next 5 days here",
+      note: "High / low °C",
+      days: Array.from({ length: Math.min(5, n) }, (_, i) => i),
+    };
+  }
+
+  // ===== GEOCODING (Open-Meteo + Photon, merged) =====
+  const PLACE_TYPES = new Set([
+    "city", "town", "village", "municipality", "hamlet", "suburb", "quarter", "borough",
+    "county", "state", "region", "province", "island", "district", "locality", "place",
+    "administrative", "municipality",
+  ]);
+
+  function normalizeText(str) {
+    return String(str || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+
+  function buildLabel(name, admin, country) {
+    const adminShown = admin && normalizeText(admin) !== normalizeText(name) ? admin : "";
+    return { admin: adminShown, label: [name, adminShown, country].filter(Boolean).join(", ") };
+  }
+
+  function normalizeOpenMeteo(r) {
+    const name = String(r.name || "").trim();
+    const country = String(r.country || "").trim();
+    const { admin, label } = buildLabel(name, String(r.admin1 || "").trim(), country);
     return {
       name,
-      meta: [admin, country].filter(Boolean).join(", "),
+      admin,
+      country,
+      cc: String(r.country_code || "").toUpperCase(),
       label,
       lat: Number(r.latitude),
       lon: Number(r.longitude),
       timezone: r.timezone || null,
+      population: Number(r.population) || 0,
+      source: "open-meteo",
     };
   }
 
+  function normalizePhoton(f) {
+    const p = (f && f.properties) || {};
+    const coords = f && f.geometry && f.geometry.coordinates;
+    if (!coords || coords.length < 2) return null;
+    if (p.osm_key && p.osm_key !== "place") return null;
+    const placeType = String(p.type || p.osm_value || "").toLowerCase();
+    if (placeType && !PLACE_TYPES.has(placeType)) return null;
+    const name = String(p.name || p.city || "").trim();
+    if (!name) return null;
+    const country = String(p.country || "").trim();
+    const adminRaw = String(p.state || p.county || p.district || "").trim();
+    const { admin, label } = buildLabel(name, adminRaw, country);
+    return {
+      name,
+      admin,
+      country,
+      cc: String(p.countrycode || "").toUpperCase(),
+      label,
+      lat: Number(coords[1]),
+      lon: Number(coords[0]),
+      timezone: null,
+      population: 0,
+      source: "photon",
+    };
+  }
+
+  function scorePlace(place, qNorm) {
+    const name = normalizeText(place.name);
+    const firstToken = qNorm.split(" ")[0] || qNorm;
+    let score;
+    if (name === qNorm) score = 0;
+    else if (name.startsWith(qNorm)) score = 0.35;
+    else if (name.split(" ").some((w) => w.startsWith(firstToken))) score = 1.5;
+    else if (name.includes(qNorm)) score = 2.5;
+    else if (normalizeText(place.label).includes(qNorm)) score = 3.3;
+    else score = 6;
+    if (place.population > 0) {
+      score -= Math.min(2.4, Math.log10(place.population + 10) / 3.4);
+    }
+    return score;
+  }
+
+  function dedupePlaces(list) {
+    const out = [];
+    for (const p of list) {
+      const dup = out.find((o) => {
+        if (normalizeText(o.name) !== normalizeText(p.name)) return false;
+        if (normalizeText(o.country) !== normalizeText(p.country)) return false;
+        const near = Math.abs(o.lat - p.lat) < 0.6 && Math.abs(o.lon - p.lon) < 0.6;
+        const sameAdmin =
+          Boolean(o.admin || p.admin) && normalizeText(o.admin) === normalizeText(p.admin);
+        return near || sameAdmin;
+      });
+      if (dup) {
+        if (!dup.timezone && p.timezone) dup.timezone = p.timezone;
+        if (p.population > dup.population) dup.population = p.population;
+        if (!dup.cc && p.cc) dup.cc = p.cc;
+        continue;
+      }
+      out.push({ ...p });
+    }
+    return out;
+  }
+
   async function searchPlaces(query, signal) {
-    const results = [];
-    try {
-      const data = await fetchJson(
-        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=6&language=en&format=json`,
+    const qNorm = normalizeText(query);
+    if (!qNorm) return [];
+    const [om, ph] = await Promise.allSettled([
+      fetchJson(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=10&language=en&format=json`,
         { signal, timeout: 8000 },
-      );
-      if (data && Array.isArray(data.results)) {
-        for (const r of data.results) {
-          if (!Number.isFinite(Number(r.latitude)) || !Number.isFinite(Number(r.longitude))) {
-            continue;
-          }
-          results.push(normalizeOpenMeteoResult(r));
-        }
-      }
-    } catch (err) {
-      if (err && err.name === "AbortError") throw err;
+      ),
+      fetchJson(
+        `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=10&lang=en`,
+        { signal, timeout: 8000 },
+      ),
+    ]);
+    if (signal && signal.aborted) {
+      const err = new Error("Aborted");
+      err.name = "AbortError";
+      throw err;
     }
-
-    if (!results.length) {
-      try {
-        const data = await fetchJson(
-          `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=6&lang=en`,
-          { signal, timeout: 8000 },
-        );
-        const features = (data && data.features) || [];
-        for (const f of features) {
-          const p = f.properties || {};
-          const coords = f.geometry && f.geometry.coordinates;
-          if (!coords || coords.length < 2) continue;
-          const name = p.name || p.city || "";
-          const admin = p.state || p.city || "";
-          const country = p.country || "";
-          if (!name) continue;
-          results.push({
-            name,
-            meta: [admin !== name ? admin : "", country].filter(Boolean).join(", "),
-            label: [name, admin !== name ? admin : "", country].filter(Boolean).join(", "),
-            lat: Number(coords[1]),
-            lon: Number(coords[0]),
-            timezone: null,
-          });
-        }
-      } catch (err) {
-        if (err && err.name === "AbortError") throw err;
+    let list = [];
+    if (om.status === "fulfilled" && om.value && Array.isArray(om.value.results)) {
+      for (const r of om.value.results) {
+        const p = normalizeOpenMeteo(r);
+        if (p.name && Number.isFinite(p.lat) && Number.isFinite(p.lon)) list.push(p);
       }
     }
-
-    const seen = new Set();
-    return results.filter((r) => {
-      const key = `${r.lat.toFixed(2)},${r.lon.toFixed(2)}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    }).slice(0, 6);
+    if (ph.status === "fulfilled" && ph.value && Array.isArray(ph.value.features)) {
+      for (const f of ph.value.features) {
+        const p = normalizePhoton(f);
+        if (p && Number.isFinite(p.lat) && Number.isFinite(p.lon)) list.push(p);
+      }
+    }
+    if (!list.length) {
+      if (om.status === "rejected" && ph.status === "rejected") {
+        throw new Error("Place search is unavailable");
+      }
+      return [];
+    }
+    for (const p of list) p._score = scorePlace(p, qNorm);
+    list.sort((a, b) => a._score - b._score || b.population - a.population);
+    list = dedupePlaces(list);
+    const strong = list.filter((p) => p._score <= 3.4);
+    const final = (strong.length >= 2 ? strong : list).slice(0, 7);
+    return final.map(({ _score, ...p }) => p);
   }
 
   async function reverseGeocode(lat, lon) {
@@ -627,20 +768,10 @@
         `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&localityLanguage=en`,
         { timeout: 8000 },
       );
-      return (
-        data.city ||
-        data.locality ||
-        data.principalSubdivision ||
-        data.countryName ||
-        fallback
-      );
+      return data.city || data.locality || data.principalSubdivision || data.countryName || fallback;
     } catch (err) {
       return fallback;
     }
-  }
-
-  function shortPlace(destination) {
-    return String(destination || "").split(",")[0].trim();
   }
 
   // ===== TOAST =====
@@ -650,7 +781,7 @@
     el.textContent = message;
     el.classList.add("is-visible");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove("is-visible"), 2600);
+    toastTimer = setTimeout(() => el.classList.remove("is-visible"), 2800);
   }
 
   function updateStorageInfo() {
@@ -663,78 +794,288 @@
     el.textContent = `${total} ${noun}, ${upcoming} upcoming, ${status}`;
   }
 
-  // ===== RENDER: SHARED PIECES =====
-  function progressBlockHtml(v, percent, variant) {
-    const label = progressLabel(v, percent);
-    const caption = progressCaption(v, percent);
-    return `<div class="progress-block ${variant === "card" ? "card-progress" : ""}">
-      <div class="progress-top">
-        <strong data-progress-label="${v.id}">${escapeHtml(label)}</strong>
-        <span><span data-progress-percent="${v.id}">${percent}</span>%</span>
+  // ===== WEATHER STATE + HYDRATION =====
+  const weatherStates = new Map();
+
+  function ensureWeather(key, lat, lon, onDone, force = false) {
+    const existing = weatherStates.get(key);
+    if (!force && existing) {
+      if (existing.status === "loading" || existing.status === "error") return;
+      if (existing.status === "ready" && Date.now() - existing.time < WEATHER_TTL) return;
+    }
+    weatherStates.set(key, { status: "loading" });
+    fetchWeatherBundle(lat, lon)
+      .then((data) => {
+        weatherStates.set(key, { status: "ready", data, time: Date.now() });
+      })
+      .catch(() => {
+        weatherStates.set(key, { status: "error" });
+      })
+      .then(() => {
+        if (typeof onDone === "function") onDone();
+      });
+  }
+
+  function selectForecastDays(daily, focusDate, count = 5) {
+    const n = Array.isArray(daily && daily.time) ? daily.time.length : 0;
+    if (!n) return { days: [], label: "", note: "", hasFocus: false };
+    const idx = focusDate ? daily.time.indexOf(focusDate) : -1;
+    const take = Math.min(count, n);
+    if (idx >= 0) {
+      const start = Math.max(0, Math.min(idx - Math.floor(take / 2), n - take));
+      const days = [];
+      for (let i = start; i < Math.min(start + take, n); i += 1) days.push(i);
+      return { days, label: "Around your trip day", note: "High / low °C", hasFocus: true };
+    }
+    return {
+      days: Array.from({ length: take }, (_, i) => i),
+      label: `Next ${take} days there`,
+      note: "High / low °C",
+      hasFocus: false,
+    };
+  }
+
+  // ===== SHARED PIECES =====
+  function countdownBoardHtml(v, t) {
+    const units = [
+      ["days", "Days", pad(t.days)],
+      ["hours", "Hours", pad(t.hours)],
+      ["minutes", "Minutes", pad(t.minutes)],
+      ["seconds", "Seconds", pad(t.seconds)],
+    ];
+    const sep = `<span class="board-sep" aria-hidden="true"><i></i><i></i></span>`;
+    return `<div class="countdown-board" data-countdown-for="${escapeHtml(v.id)}" role="timer" aria-label="Time until departure">${units
+      .map(
+        (u, i) =>
+          `${i ? sep : ""}<div class="board-unit"><span class="board-unit-value" data-unit="${u[0]}">${u[2]}</span><span class="board-unit-label">${u[1]}</span></div>`,
+      )
+      .join("")}</div>`;
+  }
+
+  function ticketHtml(v, t) {
+    const d = dateObjFromISO(v.date) || new Date();
+    const day = pad(d.getDate());
+    const mon = d.toLocaleDateString("en-US", { month: "short" }).toUpperCase();
+    const year = d.getFullYear();
+    return `<div class="ticket">
+      <div class="ticket-main">
+        <div class="ticket-top"><span>Boarding pass</span><span>${escapeHtml(formatDateCompact(v.date))} · ${escapeHtml(timeZoneLabel(v.timezone) || "local time")}</span></div>
+        ${countdownBoardHtml(v, t)}
       </div>
-      <div class="progress-track" role="progressbar" aria-label="Countdown progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}">
-        <div class="progress-fill" data-progress-fill="${v.id}" style="transform:scaleX(${percent / 100})"></div>
+      <div class="ticket-stub">
+        <span class="stub-label">Departs</span>
+        <span class="stub-date">${day}<small>${mon}</small></span>
+        <span class="stub-year">${year}</span>
+        <button class="stub-share" type="button" data-action="share-trip" data-id="${v.id}">${icon("i-share")}<span>Share</span></button>
       </div>
-      ${variant === "hero" ? `<p class="progress-caption" data-progress-caption="${v.id}">${escapeHtml(caption)}</p>` : ""}
     </div>`;
   }
 
-  function countdownUnitsHtml(v, t) {
-    return [
-      ["days", "Days"],
-      ["hours", "Hours"],
-      ["minutes", "Minutes"],
-      ["seconds", "Seconds"],
-    ]
-      .map(
-        ([unit, label]) => `<div class="unit">
-          <div class="unit-value" data-trip-countdown="${v.id}" data-unit="${unit}">${pad(t[unit])}</div>
-          <div class="unit-label">${label}</div>
-        </div>`,
-      )
+  function progressBlockHtml(v, percent, opts = {}) {
+    const label = progressLabel(v, percent);
+    const caption = progressCaption(v, percent);
+    const showScale = Boolean(opts.showScale);
+    const empty = percent <= 0;
+    return `<div class="progress-block" data-progress-for="${v.id}">
+      <div class="progress-top">
+        <strong data-progress-label>${escapeHtml(label)}</strong>
+        <span class="progress-percent"><b data-progress-percent>${percent}</b><small>%</small></span>
+      </div>
+      <div class="progress-track" role="progressbar" aria-label="Trip progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}">
+        <div class="progress-run" data-progress-run data-empty="${empty}" style="width:${percent}%">
+          <div class="progress-fill"><span class="progress-sheen"></span></div>
+          <span class="progress-knob" aria-hidden="true"></span>
+        </div>
+        <div class="progress-ticks" aria-hidden="true">${"<span></span>".repeat(9)}</div>
+      </div>
+      <div class="progress-foot">
+        <span data-progress-caption>${escapeHtml(caption)}</span>
+        <span class="progress-end">${escapeHtml(formatDateShort(v.date))}</span>
+      </div>
+      ${showScale ? `<div class="progress-scale"><span>Booked</span><span>Halfway</span><span>Trip day</span></div>` : ""}
+    </div>`;
+  }
+
+  // ===== WEATHER CARD =====
+  function postcardHead(v, label) {
+    const lt = getLocalTimeInfo(v.timezone || null);
+    return `<div class="postcard-head">
+      <div>
+        <p class="postcard-label">${escapeHtml(label)}</p>
+        <p class="postcard-place">${escapeHtml(shortPlace(v.destination))}</p>
+      </div>
+      <span class="postcard-clock">${icon("i-clock")}<span data-local-clock="${v.id}">${escapeHtml(`${lt.weekday.slice(0, 3)} ${lt.time}`)}</span></span>
+    </div>`;
+  }
+
+  function weatherCardHtml(v) {
+    const st = weatherStates.get(`hero:${v.id}`);
+    if (!st || st.status === "loading") {
+      return `<div class="weather-card">${postcardHead(v, "Destination weather")}<div class="weather-loading"><span class="spinner"></span><span>Fetching weather for ${escapeHtml(shortPlace(v.destination))}…</span></div></div>`;
+    }
+    if (st.status === "error") {
+      return `<div class="weather-card">${postcardHead(v, "Destination weather")}<div class="weather-empty">${icon("i-cloud")}<span>Weather is taking a nap. Try again in a moment.</span><button class="btn btn-ghost" type="button" data-action="retry-hero-weather">${icon("i-refresh")}<span>Try again</span></button></div></div>`;
+    }
+    const { current, daily } = st.data;
+    if (!current || !daily || !Array.isArray(daily.time)) {
+      return `<div class="weather-card">${postcardHead(v, "Destination weather")}<div class="weather-empty">${icon("i-cloud")}<span>No weather data for this spot yet.</span></div></div>`;
+    }
+    const nowInfo = weatherInfo(current.weather_code, current.is_day !== 0);
+    const idx = daily.time.indexOf(v.date);
+    let tripBlock;
+    if (idx >= 0) {
+      const info = weatherInfo(daily.weather_code[idx], true);
+      const pop = daily.precipitation_probability_max ? daily.precipitation_probability_max[idx] : null;
+      tripBlock = `<div class="tripday">
+        <span class="weather-icon weather-icon-sm">${icon(info.icon)}</span>
+        <div class="tripday-main">
+          <div class="tripday-title">Trip day · ${escapeHtml(formatDateShort(v.date))}</div>
+          <div class="tripday-meta">${escapeHtml(info.label)}${pop != null ? ` · ${Math.round(pop)}% rain` : ""}</div>
+        </div>
+        <div class="tripday-temp">${Math.round(daily.temperature_2m_max[idx])}°<small>/ ${Math.round(daily.temperature_2m_min[idx])}°</small></div>
+      </div>`;
+    } else {
+      const pastDate = v.date < localISODate();
+      const open = forecastOpenDate(v.date);
+      tripBlock = `<div class="tripday is-pending">
+        <span class="weather-icon weather-icon-sm">${icon(pastDate ? "i-check" : "i-calendar")}</span>
+        <div class="tripday-main">
+          <div class="tripday-title">${pastDate ? "Trip day has passed" : `Forecast opens ${escapeHtml(formatDateCompact(open))}`}</div>
+          <div class="tripday-meta">${pastDate ? "Hope it was a good one" : "Trip day is beyond the 16-day forecast window"}</div>
+        </div>
+      </div>`;
+    }
+    const win = selectForecastDays(daily, v.date, 5);
+    const strip = win.days
+      .map((i) => {
+        const info = weatherInfo(daily.weather_code[i], true);
+        const isTrip = daily.time[i] === v.date;
+        const isToday = daily.time[i] === localISODate();
+        return `<div class="forecast-day${isTrip ? " is-tripday" : ""}">
+          <span class="forecast-day-name">${escapeHtml(isToday ? "Today" : weekdayShort(daily.time[i]))}</span>
+          ${icon(info.icon)}
+          <span class="forecast-day-temps"><strong>${Math.round(daily.temperature_2m_max[i])}°</strong> ${Math.round(daily.temperature_2m_min[i])}°</span>
+        </div>`;
+      })
       .join("");
+    const updated = new Date(st.time || Date.now()).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+    return `<div class="weather-card">
+      ${postcardHead(v, "Destination weather")}
+      <div class="weather-now">
+        <span class="weather-icon">${icon(nowInfo.icon)}</span>
+        <div>
+          <div class="weather-temp">${Math.round(current.temperature_2m)}<sup>°C</sup></div>
+          <div class="weather-desc">${escapeHtml(nowInfo.label)}</div>
+          <div class="weather-sub">
+            <span>Feels ${Math.round(current.apparent_temperature)}°</span>
+            <span>${icon("i-wind")}${Math.round(current.wind_speed_10m)} km/h</span>
+            <span>${icon("i-droplet")}${Math.round(current.relative_humidity_2m)}%</span>
+          </div>
+        </div>
+      </div>
+      <div class="postcard-divider">Forecast</div>
+      ${tripBlock}
+      <div class="forecast">
+        <div class="forecast-label"><span>${escapeHtml(win.label)}</span><span>${escapeHtml(win.note)}</span></div>
+        <div class="forecast-strip">${strip}</div>
+      </div>
+      <div class="postcard-foot"><span>Live · Open-Meteo</span><span>Updated ${escapeHtml(updated)}</span></div>
+    </div>`;
   }
 
-  function isTripPast(v) {
-    return v.archived || v.date < localISODate();
+  function miniHomeHtml(v) {
+    const loc = getSavedLocation();
+    if (!loc) return "";
+    const km = distanceFromHome(v);
+    return `<div class="mini-home">
+      <span class="mini-home-icon">${icon("i-home")}</span>
+      <div class="mini-home-text">
+        <div class="mini-home-title">From ${escapeHtml(loc.district || "home")}</div>
+        <div class="mini-home-meta">${km != null ? `<span data-km="${km}">${formatDistance(km)}</span> to ${escapeHtml(shortPlace(v.destination))}` : "Home base saved"}</div>
+      </div>
+      <button class="icon-btn" type="button" data-action="refresh-location" aria-label="Update home location">${icon("i-refresh")}</button>
+    </div>`;
   }
 
-  function heroTripHtml(v, detailMode) {
-    const t = timeRemaining(v);
-    const p = progressPercent(v);
-    const dateLong = formatDateLong(v.date);
-    const clock = getLocalTimeInfo(v.timezone);
+  function heroAsideHtml(v) {
+    return `<aside class="hero-aside">${weatherCardHtml(v)}${miniHomeHtml(v)}</aside>`;
+  }
+
+  function hydrateHeroWeather(v) {
+    if (!v) return;
+    ensureWeather(`hero:${v.id}`, v.lat, v.lon, () => {
+      const st = weatherStates.get(`hero:${v.id}`);
+      if (st && st.status === "ready" && st.data && st.data.timezone && !v.timezone) {
+        v.timezone = st.data.timezone;
+        saveState();
+      }
+      const current = getActiveTrip();
+      if (current && current.id === v.id) {
+        renderHero();
+      }
+    });
+  }
+
+  // ===== HERO =====
+  function heroTripHtml(v) {
+    const detailMode = view.type === "detail";
     const past = isTripPast(v);
-    const chips = [
-      past
-        ? `<span class="chip">${icon("i-check")}<span>Trip complete</span></span>`
-        : `<span class="chip">${icon("i-clock")}<span><strong>${t.days}</strong> ${t.days === 1 ? "day" : "days"} to go</span></span>`,
-      distanceChipHtml(v),
-      `<span class="chip" title="Destination coordinates">${icon("i-pin")}<span>${v.lat.toFixed(4)}, ${v.lon.toFixed(4)}</span></span>`,
-    ].join("");
-
+    const t = past ? { days: 0, hours: 0, minutes: 0, seconds: 0 } : timeRemaining(v);
+    const percent = progressPercent(v);
+    const { main, sub } = splitDestination(v.destination);
+    const title = `${escapeHtml(main)}${sub ? `<span class="hero-place-sub">${escapeHtml(sub)}</span>` : ""}`;
+    const lt = getLocalTimeInfo(v.timezone || null);
+    const km = distanceFromHome(v);
+    const kicker = past ? "Trip memory" : detailMode ? "Trip details" : "Next departure";
     const actions = detailMode
       ? `<button class="btn btn-hero" type="button" data-action="go-home">${icon("i-arrow-left")}<span>All trips</span></button>
-         <button class="btn btn-on-dark" type="button" data-action="edit-trip" data-id="${v.id}">${icon("i-edit")}<span>Edit trip</span></button>
-         <button class="icon-btn" type="button" data-action="share-trip" data-id="${v.id}" aria-label="Share countdown">${icon("i-share")}</button>`
+         <button class="btn btn-on-sky" type="button" data-action="edit-trip" data-id="${v.id}">${icon("i-edit")}<span>Edit trip</span></button>
+         <button class="icon-btn share-mobile" type="button" data-action="share-trip" data-id="${v.id}" aria-label="Share countdown">${icon("i-share")}</button>`
       : `<button class="btn btn-hero" type="button" data-action="open-trip" data-id="${v.id}">${icon("i-arrow-right")}<span>Open trip</span></button>
-         <button class="btn btn-on-dark" type="button" data-action="edit-trip" data-id="${v.id}">${icon("i-edit")}<span>Edit</span></button>
-         <button class="icon-btn" type="button" data-action="share-trip" data-id="${v.id}" aria-label="Share countdown">${icon("i-share")}</button>`;
-
+         <button class="btn btn-on-sky" type="button" data-action="edit-trip" data-id="${v.id}">${icon("i-edit")}<span>Edit</span></button>
+         <button class="icon-btn share-mobile" type="button" data-action="share-trip" data-id="${v.id}" aria-label="Share countdown">${icon("i-share")}</button>`;
     return `<div class="hero-copy">
-      <p class="hero-kicker">${detailMode ? "Trip details" : "Next departure"}</p>
-      <h1 class="hero-title" id="heroTitle">${escapeHtml(v.destination)}</h1>
-      <p class="hero-date">${icon("i-calendar")}<strong>${escapeHtml(dateLong)}</strong><span>·</span><span>${escapeHtml(timeZoneLabel(v.timezone))} time <span data-local-clock="${v.id}">${clock.time}</span></span></p>
-      <div class="hero-chips">${chips}</div>
-      <div class="countdown" aria-label="Countdown to ${escapeHtml(dateLong)}">${countdownUnitsHtml(v, t)}</div>
-      ${progressBlockHtml(v, p, "hero")}
-      ${v.notes ? `<blockquote class="hero-notes">${escapeHtml(v.notes)}</blockquote>` : ""}
-      <div class="hero-actions">${actions}</div>
-    </div>
-    <aside class="hero-aside" aria-label="Destination weather">
-      <div class="postcard" id="heroPostcard" data-trip-id="${v.id}">${renderPostcardLoading(v)}</div>
-      <div class="home-card" id="heroHomeCard"></div>
-    </aside>`;
+        <span class="hero-kicker">${kicker}</span>
+        <h1 class="hero-title" id="heroTitle">${title}</h1>
+        <div class="hero-meta">
+          <span class="hero-meta-item">${icon("i-calendar")}<strong>${escapeHtml(formatDateLong(v.date))}</strong></span>
+          <span class="hero-meta-sep"></span>
+          <span class="hero-meta-item">${icon("i-clock")}<strong data-local-clock="${v.id}">${escapeHtml(`${lt.weekday.slice(0, 3)} ${lt.time}`)}</strong> local</span>
+          ${v.timezone ? `<span class="hero-meta-sep"></span><span class="hero-meta-item">${icon("i-globe")}${escapeHtml(timeZoneLabel(v.timezone))}</span>` : ""}
+          ${km != null ? `<span class="hero-meta-sep"></span><span class="hero-meta-item">${icon("i-route")}<strong data-km="${km}">${formatDistance(km)}</strong> from home</span>` : ""}
+        </div>
+        ${ticketHtml(v, t)}
+        <div class="journey">${progressBlockHtml(v, percent, { showScale: true })}</div>
+        ${v.notes ? `<p class="hero-notes">${escapeHtml(v.notes)}</p>` : ""}
+        <div class="hero-actions">${actions}</div>
+      </div>
+      ${heroAsideHtml(v)}`;
+  }
+
+  function sampleTicketHtml() {
+    const units = [
+      ["Days", "06"],
+      ["Hours", "10"],
+      ["Minutes", "57"],
+      ["Seconds", "32"],
+    ];
+    const sep = `<span class="board-sep" aria-hidden="true"><i></i><i></i></span>`;
+    return `<div class="ticket" aria-hidden="true">
+      <div class="ticket-main">
+        <div class="ticket-top"><span>Sample countdown</span><span>Kyoto, Japan</span></div>
+        <div class="countdown-board">${units
+          .map(
+            (u, i) =>
+              `${i ? sep : ""}<div class="board-unit"><span class="board-unit-value">${u[1]}</span><span class="board-unit-label">${u[0]}</span></div>`,
+          )
+          .join("")}</div>
+      </div>
+      <div class="ticket-stub">
+        <span class="stub-label">Departs</span>
+        <span class="stub-date">06<small>Apr</small></span>
+        <span class="stub-year">2027</span>
+      </div>
+    </div>`;
   }
 
   function emptyHeroHtml() {
@@ -744,1659 +1085,1620 @@
           `<button class="quick-chip" type="button" data-action="quick-dest" data-city="${escapeHtml(name)}">${escapeHtml(name)}</button>`,
       )
       .join("");
-    return `<div class="hero-empty">
-      <p class="hero-kicker">No trips on the calendar</p>
-      <h1 class="hero-title" id="heroTitle">Where to next?</h1>
-      <p class="hero-empty-copy">Add a destination and a date. We count down the days, watch the weather at your destination and show how far you are from home.</p>
-      <div class="hero-empty-actions">
-        <button class="btn btn-pill" type="button" data-action="add-trip">${icon("i-plus")}<span>Plan your first trip</span></button>
-      </div>
-      <div class="quick-starts">
-        <span class="quick-label">Quick starts</span>
-        <div class="quick-chips">${chips}</div>
-      </div>
-    </div>`;
-  }
-
-  function renderPostcardLoading(v) {
-    const clock = getLocalTimeInfo(v.timezone);
-    return `<div class="postcard-head">
-      <div>
-        <div class="postcard-label">Local weather</div>
-        <div class="postcard-place">${escapeHtml(shortPlace(v.destination))}</div>
-      </div>
-      <div class="postcard-clock">${icon("i-clock")}<span data-local-clock="${v.id}">${clock.time}</span></div>
-    </div>
-    <div class="weather-loading"><span class="spinner"></span><span>Loading weather</span></div>`;
-  }
-
-  function renderPostcardInner(v, bundle) {
-    const tz = bundle.timezone || v.timezone;
-    const clock = getLocalTimeInfo(tz);
-    const cur = bundle.current;
-    const daily = bundle.daily;
-    const past = isTripPast(v);
-
-    const head = `<div class="postcard-head">
-      <div>
-        <div class="postcard-label">Local weather</div>
-        <div class="postcard-place">${escapeHtml(shortPlace(v.destination))}</div>
-      </div>
-      <div class="postcard-clock">${icon("i-clock")}<span data-local-clock="${v.id}">${clock.time}</span></div>
-    </div>`;
-
-    let nowHtml;
-    if (cur && Number.isFinite(Number(cur.temperature_2m))) {
-      const info = weatherInfo(cur.weather_code, cur.is_day !== 0);
-      const sub = [];
-      if (Number.isFinite(Number(cur.apparent_temperature))) {
-        sub.push(`<span>${icon("i-info")}Feels ${Math.round(cur.apparent_temperature)}°C</span>`);
-      }
-      if (Number.isFinite(Number(cur.wind_speed_10m))) {
-        sub.push(`<span>${icon("i-wind")}${Math.round(cur.wind_speed_10m)} km/h</span>`);
-      }
-      if (Number.isFinite(Number(cur.relative_humidity_2m))) {
-        sub.push(`<span>${icon("i-droplet")}${Math.round(cur.relative_humidity_2m)}%</span>`);
-      }
-      nowHtml = `<div class="weather-now">
-        <div class="weather-icon">${icon(info.icon)}</div>
-        <div>
-          <div class="weather-temp">${Math.round(cur.temperature_2m)}<sup>°C</sup></div>
-          <div class="weather-desc">${escapeHtml(info.label)}</div>
-          <div class="weather-sub">${sub.join("")}</div>
+    return `<div class="hero-copy">
+        <span class="hero-kicker">Nothing on the board</span>
+        <h1 class="hero-title" id="heroTitle">Where to next?</h1>
+        <p class="hero-lead">Pick a destination and a date. We'll count down to midnight there, show the weather for your trip day, and tell you how far it is from home.</p>
+        <div class="hero-actions hero-empty-actions">
+          <button class="btn btn-hero" type="button" data-action="add-trip">${icon("i-plus")}<span>Plan your first trip</span></button>
         </div>
-      </div>`;
-    } else {
-      nowHtml = `<div class="weather-empty">${icon("w-cloud")}<span>Current weather is not available.</span></div>`;
-    }
-
-    let tripHtml = "";
-    if (daily && Array.isArray(daily.time)) {
-      const idx = daily.time.indexOf(v.date);
-      if (idx >= 0) {
-        const info = weatherInfo(daily.weather_code[idx], true);
-        const hi = Math.round(daily.temperature_2m_max[idx]);
-        const lo = Math.round(daily.temperature_2m_min[idx]);
-        const precip =
-          daily.precipitation_probability_max &&
-          daily.precipitation_probability_max[idx] != null
-            ? Math.round(daily.precipitation_probability_max[idx])
-            : null;
-        tripHtml = `<div class="postcard-row">
-          <div class="postcard-row-main">
-            <div class="weather-icon weather-icon-sm">${icon(info.icon)}</div>
-            <div>
-              <div class="postcard-row-title">On ${escapeHtml(formatDateShort(v.date))}</div>
-              <div class="postcard-row-value">${escapeHtml(info.label)}</div>
-              <div class="postcard-row-meta">${precip != null ? `${precip}% chance of precipitation` : "Forecast for trip day"}</div>
-            </div>
-          </div>
-          <div class="postcard-row-temp">${hi}° / ${lo}°</div>
-        </div>`;
-      } else {
-        tripHtml = `<div class="postcard-row">
-          <div class="postcard-row-main">
-            <div class="weather-icon weather-icon-sm">${icon(past ? "i-check" : "i-calendar")}</div>
-            <div>
-              <div class="postcard-row-title">On ${escapeHtml(formatDateShort(v.date))}</div>
-              <div class="postcard-row-value">${past ? "Trip day has passed" : "Forecast opens 16 days out"}</div>
-              <div class="postcard-row-meta">${past ? "The trip is in your memories" : "Live day forecast appears closer to departure"}</div>
-            </div>
-          </div>
-        </div>`;
-      }
-    }
-
-    let strip = "";
-    if (daily && Array.isArray(daily.time) && daily.time.length) {
-      strip = `<div class="forecast-strip">${daily.time
-        .slice(0, 5)
-        .map((date, i) => {
-          const info = weatherInfo(daily.weather_code[i], true);
-          const hi = Math.round(daily.temperature_2m_max[i]);
-          const lo = Math.round(daily.temperature_2m_min[i]);
-          return `<div class="forecast-day">
-            <span class="forecast-day-name">${i === 0 ? "Today" : escapeHtml(weekdayShort(date))}</span>
-            ${icon(info.icon)}
-            <span class="forecast-day-temps"><strong>${hi}°</strong> ${lo}°</span>
-          </div>`;
-        })
-        .join("")}</div>`;
-    }
-
-    return head + nowHtml + tripHtml + strip;
+        <div class="quick-starts">
+          <span class="quick-label">Or start with a city</span>
+          <div class="quick-chips">${chips}</div>
+        </div>
+      </div>
+      <aside class="hero-aside">
+        <div class="sample-card">
+          ${sampleTicketHtml()}
+          <span class="sample-card-tag">${icon("i-compass")}<span>&nbsp;Sample boarding pass — yours in 30 seconds</span></span>
+        </div>
+        <div class="sample-steps">
+          <div class="sample-step"><b>1</b><span><strong>Pick a place.</strong> Search any city on Earth.</span></div>
+          <div class="sample-step"><b>2</b><span><strong>Set a date.</strong> The clock runs to midnight there.</span></div>
+          <div class="sample-step"><b>3</b><span><strong>Watch it close in.</strong> Weather, distance and progress included.</span></div>
+        </div>
+      </aside>`;
   }
 
-  async function hydrateHeroWeather(v) {
-    const el = $("#heroPostcard");
+  function renderHero() {
+    const el = $("#heroContent");
     if (!el) return;
-    el.dataset.tripId = v.id;
-    try {
-      const bundle = await fetchWeatherBundle(v.lat, v.lon);
-      if (!el.isConnected || el.dataset.tripId !== v.id) return;
-      if (!v.timezone && bundle.timezone) {
-        v.timezone = bundle.timezone;
-        saveState();
-        applyHeroSky(v);
-      }
-      el.innerHTML = renderPostcardInner(v, bundle);
-    } catch (err) {
-      if (!el.isConnected || el.dataset.tripId !== v.id) return;
-      el.innerHTML = `<div class="postcard-head">
-        <div>
-          <div class="postcard-label">Local weather</div>
-          <div class="postcard-place">${escapeHtml(shortPlace(v.destination))}</div>
-        </div>
-      </div>
-      <div class="weather-empty">${icon("w-cloud")}<span>Weather is not loading right now.</span></div>
-      <button class="btn btn-on-dark" type="button" data-action="retry-hero-weather">${icon("i-refresh")}<span>Try again</span></button>`;
+    const active = getActiveTrip();
+    el.innerHTML = active ? heroTripHtml(active) : emptyHeroHtml();
+    if (active) {
+      hydrateHeroWeather(active);
+      updateRoutePlane(isTripPast(active) ? 0 : progressPercent(active), !isTripPast(active));
+    } else {
+      updateRoutePlane(0, false);
     }
   }
 
-  // ===== RENDER: CARDS AND GRIDS =====
-  function renderTripCard(v, archived) {
-    const t = archived ? { days: 0, hours: 0, minutes: 0, seconds: 0 } : timeRemaining(v);
-    const p = progressPercent(v);
-    const past = isTripPast(v);
-    const actions = archived
-      ? `<button class="card-icon-btn" type="button" data-action="archive-trip" data-id="${v.id}" aria-label="Restore trip" title="Restore">${icon("i-refresh")}</button>
-         <button class="card-icon-btn is-danger" type="button" data-action="delete-trip" data-id="${v.id}" aria-label="Delete trip" title="Delete">${icon("i-trash")}</button>`
-      : `<button class="card-icon-btn" type="button" data-action="edit-trip" data-id="${v.id}" aria-label="Edit trip" title="Edit">${icon("i-edit")}</button>
-         <button class="card-icon-btn" type="button" data-action="archive-trip" data-id="${v.id}" aria-label="Mark trip as done" title="Mark done">${icon("i-check")}</button>
-         <button class="card-icon-btn is-danger" type="button" data-action="delete-trip" data-id="${v.id}" aria-label="Delete trip" title="Delete">${icon("i-trash")}</button>`;
+  function localClockText(v) {
+    const lt = getLocalTimeInfo(v.timezone || null);
+    return `${lt.weekday.slice(0, 3)} ${lt.time}`;
+  }
 
-    const meta = [];
-    if (archived) {
-      meta.push(`<span class="meta-pill">${icon("i-check")}<span>Trip complete</span></span>`);
-    } else {
-      meta.push(
-        `<span class="meta-pill">${icon("i-clock")}<span><span data-local-clock="${v.id}">${getLocalTimeInfo(v.timezone).time}</span> local</span></span>`,
-      );
-      const dist = distancePillHtml(v);
-      if (dist) meta.push(dist);
-      meta.push(
-        `<span class="meta-pill" data-card-weather="${v.id}">${icon("w-cloud")}<span>Loading weather</span></span>`,
-      );
-    }
-
-    const sub = archived
-      ? "In your memories"
-      : `Starts at midnight, ${escapeHtml(timeZoneLabel(v.timezone))} time`;
-
+  // ===== LIST: BOARD =====
+  function boardCountHtml(v) {
+    const t = timeRemaining(v);
     const units = [
       ["days", "Days"],
       ["hours", "Hours"],
       ["minutes", "Minutes"],
       ["seconds", "Seconds"],
     ];
-    const countdown = units
+    return `<div class="board-count" data-countdown-for="${escapeHtml(v.id)}" aria-label="Time remaining">${units
       .map(
-        ([unit, label]) => `<div class="card-count-unit">
-          <div class="card-count-value"${
-            archived ? "" : ` data-trip-countdown="${v.id}" data-unit="${unit}"`
-          }>${archived ? "00" : pad(t[unit])}</div>
-          <div class="card-count-label">${label}</div>
-        </div>`,
+        (u, i) =>
+          `${i ? `<span class="board-count-dots" aria-hidden="true"><i></i><i></i></span>` : ""}<span class="board-count-unit"><span class="board-count-value" data-unit="${u[0]}">${pad(t[u[0]])}</span><span class="board-count-label">${u[1]}</span></span>`,
       )
-      .join("");
-
-    return `<article class="trip-card ${past ? "is-past" : ""}" data-trip-card="${v.id}">
-      <div class="trip-card-head">
-        <span class="trip-card-date">${icon("i-calendar")}<span>${escapeHtml(formatDateCompact(v.date))}</span></span>
-        <div class="card-actions">${actions}</div>
-      </div>
-      <h3 class="trip-card-title">${escapeHtml(v.destination)}</h3>
-      <p class="trip-card-sub">${sub}</p>
-      <div class="card-countdown">${countdown}</div>
-      ${progressBlockHtml(v, p, "card")}
-      <div class="card-meta">${meta.join("")}</div>
-      <button class="card-open" type="button" data-action="open-trip" data-id="${v.id}"><span>View trip</span>${icon("i-arrow-right")}</button>
-    </article>`;
+      .join("")}</div>`;
   }
 
-  async function hydrateCardWeather(el, v) {
-    try {
-      const bundle = await fetchWeatherBundle(v.lat, v.lon);
-      if (!v.timezone && bundle.timezone) {
-        v.timezone = bundle.timezone;
-        saveState();
-      }
-      const cur = bundle.current;
-      if (!cur || !Number.isFinite(Number(cur.temperature_2m))) {
-        throw new Error("No current weather");
-      }
-      if (!el.isConnected) return;
-      const info = weatherInfo(cur.weather_code, cur.is_day !== 0);
-      el.innerHTML = `${icon(info.icon)}<span>${Math.round(cur.temperature_2m)}°C, ${escapeHtml(info.label)}</span>`;
-    } catch (err) {
-      if (el.isConnected) {
-        el.innerHTML = `${icon("w-cloud")}<span>Weather unavailable</span>`;
-      }
-    }
+  function renderBoardRow(v) {
+    const d = dateObjFromISO(v.date) || new Date();
+    const day = pad(d.getDate());
+    const mon = d.toLocaleDateString("en-US", { month: "short" }).toUpperCase();
+    const year = d.getFullYear();
+    const { main, sub } = splitDestination(v.destination);
+    const km = distanceFromHome(v);
+    const percent = progressPercent(v);
+    return `<article class="board-row" data-trip-card data-trip-id="${escapeHtml(v.id)}" tabindex="0" role="button" aria-label="Open trip to ${escapeHtml(v.destination)}">
+      <div class="board-date">
+        <span class="board-day">${day}</span>
+        <span class="board-month">${mon}</span>
+        <span class="board-year">${year}</span>
+      </div>
+      <div class="board-main">
+        <h3 class="board-dest">${escapeHtml(main)}${sub ? `<span>, ${escapeHtml(sub)}</span>` : ""}</h3>
+        <div class="board-sub">
+          <span class="board-sub-item">${icon("i-calendar")}<strong>${escapeHtml(weekdayShort(v.date))}</strong></span>
+          <span class="board-sub-item">${icon("i-clock")}<span data-local-clock="${escapeHtml(v.id)}">${escapeHtml(localClockText(v))}</span> local</span>
+          ${km != null ? `<span class="board-sub-item">${icon("i-route")}<strong data-km="${km}">${formatDistance(km)}</strong> from home</span>` : ""}
+        </div>
+      </div>
+      ${boardCountHtml(v)}
+      <div class="board-progress">${progressBlockHtml(v, percent, { showScale: false })}</div>
+      <div class="board-actions">
+        <button class="icon-btn" type="button" data-action="edit-trip" data-id="${escapeHtml(v.id)}" aria-label="Edit trip to ${escapeHtml(v.destination)}" title="Edit">${icon("i-edit")}</button>
+        <button class="icon-btn" type="button" data-action="archive-trip" data-id="${escapeHtml(v.id)}" aria-label="Mark trip as done" title="Mark done">${icon("i-check")}</button>
+        <button class="icon-btn is-danger" type="button" data-action="delete-trip" data-id="${escapeHtml(v.id)}" aria-label="Delete trip to ${escapeHtml(v.destination)}" title="Delete">${icon("i-trash")}</button>
+        <button class="icon-btn board-open" type="button" data-action="open-trip" data-id="${escapeHtml(v.id)}" aria-label="Open trip details" title="Open details">${icon("i-arrow-right")}</button>
+      </div>
+    </article>`;
   }
 
   function renderGrid() {
     const upcoming = getUpcoming();
-    const grid = $("#vacationGrid");
+    const board = $("#vacationBoard");
     const count = $("#countInfo");
-    if (!grid) return;
     if (count) {
       count.textContent = upcoming.length
-        ? `${upcoming.length} ${upcoming.length === 1 ? "trip" : "trips"}`
-        : "";
+        ? `${upcoming.length} ${upcoming.length === 1 ? "trip" : "trips"} on the board`
+        : "Nothing booked yet";
     }
+    if (!board) return;
     if (!upcoming.length) {
-      grid.innerHTML = `<div class="empty-list">No trips queued yet. Add one to start a countdown.</div>`;
+      board.innerHTML = `<div class="board-empty">
+        <span class="board-empty-icon">${icon("i-plane")}</span>
+        <p>No upcoming trips yet. Add a destination and date and it will show up here with a live countdown.</p>
+        <button class="btn btn-accent" type="button" data-action="add-trip">${icon("i-plus")}<span>Plan a trip</span></button>
+      </div>`;
       return;
     }
-    grid.innerHTML = upcoming.map((v) => renderTripCard(v, false)).join("");
-    $$("[data-card-weather]", grid).forEach((el) => {
-      const v = getVacation(el.dataset.cardWeather);
-      if (v) hydrateCardWeather(el, v);
-    });
+    board.innerHTML = upcoming.map(renderBoardRow).join("");
+  }
+
+  // ===== LIST: MEMORIES =====
+  function renderPastCard(v) {
+    const { main, sub } = splitDestination(v.destination);
+    const km = distanceFromHome(v);
+    return `<article class="past-card" data-trip-card data-trip-id="${escapeHtml(v.id)}" tabindex="0" role="button" aria-label="Open past trip to ${escapeHtml(v.destination)}">
+      <span class="past-stamp">Visited</span>
+      <span class="past-date">${escapeHtml(formatDateLong(v.date))}</span>
+      <h3 class="past-dest">${escapeHtml(main)}${sub ? `<span>, ${escapeHtml(sub)}</span>` : ""}</h3>
+      ${v.notes ? `<p class="past-notes">${escapeHtml(v.notes)}</p>` : ""}
+      <div class="past-foot">
+        <span class="past-meta">${km != null ? `${icon("i-route")}<span data-km="${km}">${formatDistance(km)}</span> from home` : `${icon("i-check")}Trip complete`}</span>
+        <div class="past-actions">
+          <button class="icon-btn" type="button" data-action="archive-trip" data-id="${escapeHtml(v.id)}" aria-label="Restore trip" title="Restore">${icon("i-refresh")}</button>
+          <button class="icon-btn is-danger" type="button" data-action="delete-trip" data-id="${escapeHtml(v.id)}" aria-label="Delete trip" title="Delete">${icon("i-trash")}</button>
+        </div>
+      </div>
+    </article>`;
   }
 
   function renderMemories() {
     const past = getPast();
     const section = $("#memories");
     const grid = $("#archivedGrid");
-    const pastCount = $("#pastCount");
-    if (!section || !grid) return;
-    if (!past.length) {
-      section.hidden = true;
-      grid.innerHTML = "";
-      if (pastCount) pastCount.textContent = "";
-      return;
-    }
-    section.hidden = false;
-    if (pastCount) {
-      pastCount.textContent = `${past.length} ${past.length === 1 ? "trip" : "trips"}`;
-    }
-    grid.innerHTML = past.map((v) => renderTripCard(v, true)).join("");
+    const count = $("#pastCount");
+    if (section) section.hidden = !past.length;
+    if (!grid) return;
+    if (count) count.textContent = `${past.length} ${past.length === 1 ? "trip" : "trips"} remembered`;
+    grid.innerHTML = past.map(renderPastCard).join("");
   }
 
-  // ===== RENDER: HOME LOCATION =====
-  function updateHeroHomeCard() {
-    const el = $("#heroHomeCard");
-    if (!el) return;
-    const loc = getSavedLocation();
-    if (!loc) {
-      el.innerHTML = `<div class="home-card-main">
-        <div class="home-card-icon">${icon("i-home")}</div>
-        <div>
-          <div class="home-card-title">Home base</div>
-          <div class="home-card-meta">Location not set</div>
-        </div>
-      </div>
-      <button class="icon-btn" type="button" data-action="refresh-location" aria-label="Use my location">${icon("i-pin")}</button>`;
-      return;
-    }
-    let meta = "Saved location";
-    if (homeWeatherLoading) {
-      meta = "Updating weather...";
-    } else if (homeData && homeData.current) {
-      const info = weatherInfo(homeData.current.weather_code, homeData.current.is_day !== 0);
-      meta = `${Math.round(homeData.current.temperature_2m)}°C, ${info.label}`;
-    } else if (homeWeatherError) {
-      meta = "Weather unavailable";
-    }
-    el.innerHTML = `<div class="home-card-main">
-      <div class="home-card-icon">${icon("i-home")}</div>
-      <div>
-        <div class="home-card-title">${escapeHtml(loc.district || "Home base")}</div>
-        <div class="home-card-meta">${escapeHtml(meta)}</div>
-      </div>
-    </div>
-    <button class="icon-btn" type="button" data-action="refresh-location" aria-label="Refresh home location">${icon("i-refresh")}</button>`;
+  // ===== HOME BASE =====
+  function homeKey(loc) {
+    return `home:${Number(loc.lat).toFixed(3)},${Number(loc.lon).toFixed(3)}`;
+  }
+
+  function hydrateHomeWeather(loc) {
+    if (!loc) return;
+    ensureWeather(homeKey(loc), loc.lat, loc.lon, () => {
+      renderHomePanel();
+      refreshSheetIfOpen("settings");
+    });
   }
 
   function renderHomePanel() {
-    const panel = $("#homeWeather");
-    if (!panel) return;
-    const btnLabel = $("#locationBtnLabel");
-    const statusEl = $("#locationStatus");
-    const lead = $("#homeLead");
+    const card = $("#homeWeather");
+    if (!card) return;
     const loc = getSavedLocation();
+    const lead = $("#homeLead");
+    const btn = $("#locationBtn");
+    const btnLabel = $("#locationBtnLabel");
+    const status = $("#locationStatus");
 
-    if (btnLabel) {
-      btnLabel.textContent = locationBusy
-        ? "Locating..."
-        : loc
-          ? "Update location"
-          : "Use my location";
-    }
-    if (statusEl) {
-      statusEl.textContent = locationBusy
-        ? "Finding your location..."
-        : locError
-          ? locError
-          : loc
-            ? loc.district
-              ? `Saved near ${loc.district}`
-              : "Location saved"
-            : "";
-    }
     if (lead) {
       lead.textContent = loc
-        ? "Distance to each trip and local weather come from this saved location. Update it any time."
+        ? `Distances are measured from ${loc.district || "your home base"}. Every trip shows how far you'll go.`
         : "Share your location once to see how far each trip is from home and get live weather where you are.";
+    }
+    if (btnLabel) btnLabel.textContent = loc ? "Update location" : "Use my location";
+    if (btn) btn.disabled = locationBusy;
+    if (status) {
+      status.textContent = locationBusy ? "Finding your location…" : locError || "";
+      status.classList.toggle("is-error", Boolean(locError) && !locationBusy);
     }
 
     if (!loc) {
-      panel.innerHTML = `<div class="home-weather-main">
-        <div class="weather-icon">${icon("i-home")}</div>
-        <div>
-          <div class="home-weather-temp">Off</div>
-          <div class="home-weather-place">Location is not set</div>
-        </div>
-      </div>
-      <p class="home-weather-note">Distance and home weather appear after you allow location access in your browser.</p>`;
+      card.innerHTML = `<div class="weather-empty">${icon("i-pin")}<span>Save a home base to see live weather where you are and distances to every trip.</span></div>`;
       return;
     }
-
-    if (homeData && homeData.current) {
-      const cur = homeData.current;
-      const info = weatherInfo(cur.weather_code, cur.is_day !== 0);
-      const bits = [];
-      if (Number.isFinite(Number(cur.apparent_temperature))) {
-        bits.push(`Feels ${Math.round(cur.apparent_temperature)}°C`);
-      }
-      if (Number.isFinite(Number(cur.wind_speed_10m))) {
-        bits.push(`${Math.round(cur.wind_speed_10m)} km/h wind`);
-      }
-      panel.innerHTML = `<div class="home-weather-main">
-        <div class="weather-icon">${icon(info.icon)}</div>
-        <div>
-          <div class="home-weather-temp">${Math.round(cur.temperature_2m)}<span style="font-size:0.55em">°C</span></div>
-          <div class="home-weather-place">${escapeHtml(loc.district || "Home base")} · ${escapeHtml(info.label)}</div>
-        </div>
-      </div>
-      <p class="home-weather-note">${bits.length ? escapeHtml(bits.join(" · ")) : "Live weather at your saved home location."}</p>`;
+    const st = weatherStates.get(homeKey(loc));
+    if (!st || st.status === "loading") {
+      card.innerHTML = `<div class="weather-loading"><span class="spinner"></span><span>Loading weather at home…</span></div>`;
+      hydrateHomeWeather(loc);
       return;
     }
-
-    if (homeWeatherError && !homeWeatherLoading) {
-      panel.innerHTML = `<div class="home-weather-main">
-        <div class="weather-icon">${icon("w-cloud")}</div>
+    if (st.status === "error") {
+      card.innerHTML = `<div class="weather-empty">${icon("i-cloud")}<span>Couldn't load home weather right now.</span><button class="btn btn-ghost" type="button" data-action="retry-home-weather">${icon("i-refresh")}<span>Try again</span></button></div>`;
+      return;
+    }
+    const cur = st.data && st.data.current;
+    if (!cur) {
+      card.innerHTML = `<div class="weather-empty">${icon("i-cloud")}<span>No weather data at home yet.</span></div>`;
+      return;
+    }
+    const info = weatherInfo(cur.weather_code, cur.is_day !== 0);
+    card.innerHTML = `
+      <div class="home-weather-main">
+        <span class="weather-icon">${icon(info.icon)}</span>
         <div>
-          <div class="home-weather-temp" style="font-size:22px">Weather off</div>
-          <div class="home-weather-place">${escapeHtml(homeWeatherError)}</div>
+          <div class="home-weather-temp">${Math.round(cur.temperature_2m)}<small>°C</small></div>
+          <div class="home-weather-title">${escapeHtml(info.label)} right now</div>
+          <div class="home-weather-place">${escapeHtml(loc.district || "Your home base")}</div>
+        </div>
+      </div>
+      <div class="home-weather-stats">
+        <span>Feels like ${Math.round(cur.apparent_temperature)}°C</span>
+        <span>${icon("i-wind")}${Math.round(cur.wind_speed_10m)} km/h</span>
+        <span>${icon("i-droplet")}${Math.round(cur.relative_humidity_2m)}% humidity</span>
+      </div>
+      <p class="home-weather-note">Live from Open-Meteo. Distances on this page are measured from here.</p>`;
+    hydrateHomeWeather(loc);
+  }
+
+  // ===== DETAIL VIEW =====
+  function detailWeatherHtml(v) {
+    const key = `detail:${v.id}`;
+    const st = weatherStates.get(key);
+    if (!st || st.status === "loading") {
+      return `<div class="detail-weather"><div class="weather-loading"><span class="spinner"></span><span>Loading weather for ${escapeHtml(shortPlace(v.destination))}…</span></div></div>`;
+    }
+    if (st.status === "error") {
+      return `<div class="detail-weather"><div class="weather-empty">${icon("i-cloud")}<span>Couldn't load weather for this destination.</span><button class="btn btn-ghost" type="button" data-action="retry-detail-weather" data-id="${escapeHtml(v.id)}">${icon("i-refresh")}<span>Try again</span></button></div></div>`;
+    }
+    const { current, daily } = st.data;
+    if (!current || !daily || !Array.isArray(daily.time)) {
+      return `<div class="detail-weather"><div class="weather-empty">${icon("i-cloud")}<span>No weather data for this destination.</span></div></div>`;
+    }
+    const nowInfo = weatherInfo(current.weather_code, current.is_day !== 0);
+    const idx = daily.time.indexOf(v.date);
+    let tripTile;
+    if (idx >= 0) {
+      const info = weatherInfo(daily.weather_code[idx], true);
+      const pop = daily.precipitation_probability_max ? daily.precipitation_probability_max[idx] : null;
+      tripTile = `<div class="weather-tile">
+        <span class="weather-icon weather-icon-sm">${icon(info.icon)}</span>
+        <div>
+          <div class="detail-weather-label">On trip day</div>
+          <div class="detail-weather-value">${Math.round(daily.temperature_2m_max[idx])}° / ${Math.round(daily.temperature_2m_min[idx])}°</div>
+          <div class="detail-weather-desc">${escapeHtml(info.label)}${pop != null ? ` · ${Math.round(pop)}% precip` : ""}</div>
         </div>
       </div>`;
-      return;
+    } else {
+      const pastDate = v.date < localISODate();
+      tripTile = `<div class="weather-tile">
+        <span class="weather-icon weather-icon-sm">${icon(pastDate ? "i-check" : "i-calendar")}</span>
+        <div>
+          <div class="detail-weather-label">On trip day</div>
+          <div class="detail-weather-value is-text">${pastDate ? "Trip complete" : `Opens ${escapeHtml(formatDateCompact(forecastOpenDate(v.date)))}`}</div>
+          <div class="detail-weather-desc">${pastDate ? "Forecast history is not included." : "Trip day is beyond the 16-day forecast window."}</div>
+        </div>
+      </div>`;
     }
-
-    panel.innerHTML = `<div class="home-weather-main">
-      <span class="spinner"></span>
-      <div><div class="home-weather-place">Loading weather at ${escapeHtml(loc.district || "home")}...</div></div>
+    const win = selectForecastDays(daily, v.date, 7);
+    const his = win.days.map((i) => daily.temperature_2m_max[i]);
+    const los = win.days.map((i) => daily.temperature_2m_min[i]);
+    const minLo = Math.min(...los);
+    const maxHi = Math.max(...his);
+    const span = Math.max(maxHi - minLo, 1);
+    const cards = win.days
+      .map((i) => {
+        const info = weatherInfo(daily.weather_code[i], true);
+        const day = daily.time[i];
+        const isToday = day === localISODate();
+        const label = isToday ? "Today" : weekdayShort(day);
+        const hi = daily.temperature_2m_max[i];
+        const lo = daily.temperature_2m_min[i];
+        const width = Math.max(8, ((hi - lo) / span) * 100);
+        const left = Math.max(0, Math.min(100 - width, ((lo - minLo) / span) * 100));
+        return `<div class="fc-card${isToday ? " is-today" : ""}">
+          <span class="fc-day">${escapeHtml(label)}</span>
+          ${icon(info.icon)}
+          <span class="fc-hi">${Math.round(hi)}°</span>
+          <span class="fc-lo">${Math.round(lo)}°</span>
+          <span class="fc-bar" aria-hidden="true"><i style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></i></span>
+          <span class="fc-desc">${escapeHtml(info.label)}</span>
+        </div>`;
+      })
+      .join("");
+    return `<div class="detail-weather">
+      <div class="detail-weather-grid">
+        <div class="weather-tile">
+          <span class="weather-icon weather-icon-sm">${icon(nowInfo.icon)}</span>
+          <div>
+            <div class="detail-weather-label">Right now</div>
+            <div class="detail-weather-value">${Math.round(current.temperature_2m)}°C</div>
+            <div class="detail-weather-desc">${escapeHtml(nowInfo.label)} · feels like ${Math.round(current.apparent_temperature)}°C</div>
+          </div>
+        </div>
+        ${tripTile}
+      </div>
+      <div class="detail-forecast-head"><h3>${escapeHtml(win.label)}</h3><span>${escapeHtml(win.note)}</span></div>
+      <div class="forecast-cards">${cards}</div>
     </div>`;
-    if (!homeWeatherLoading) loadHomeWeather();
   }
 
-  async function loadHomeWeather(force = false) {
-    const loc = getSavedLocation();
-    if (!loc || homeWeatherLoading) return;
-    if (
-      !force &&
-      homeData &&
-      homeData.lat === loc.lat &&
-      homeData.lon === loc.lon
-    ) {
-      return;
-    }
-    homeWeatherLoading = true;
-    homeWeatherError = "";
-    renderHomePanel();
-    updateHeroHomeCard();
-    try {
-      const bundle = await fetchWeatherBundle(loc.lat, loc.lon);
-      if (!bundle.current) throw new Error("No current weather");
-      homeData = {
-        lat: loc.lat,
-        lon: loc.lon,
-        current: bundle.current,
-        timezone: bundle.timezone,
-      };
-    } catch (err) {
-      homeData = null;
-      homeWeatherError = "Home weather did not load. Try again in a moment.";
-    }
-    homeWeatherLoading = false;
-    renderHomePanel();
-    updateHeroHomeCard();
-  }
-
-  // ===== RENDER: DETAILS =====
-  function renderDetailWeatherInner(v, bundle) {
-    const cur = bundle.current;
-    const daily = bundle.daily;
-    const place = escapeHtml(shortPlace(v.destination));
-    let tiles = "";
-
-    if (cur && Number.isFinite(Number(cur.temperature_2m))) {
-      const info = weatherInfo(cur.weather_code, cur.is_day !== 0);
-      const bits = [];
-      if (Number.isFinite(Number(cur.apparent_temperature))) {
-        bits.push(`Feels ${Math.round(cur.apparent_temperature)}°C`);
+  function hydrateDetailWeather(v) {
+    if (!v) return;
+    ensureWeather(`detail:${v.id}`, v.lat, v.lon, () => {
+      const st = weatherStates.get(`detail:${v.id}`);
+      if (st && st.status === "ready" && st.data && st.data.timezone && !v.timezone) {
+        v.timezone = st.data.timezone;
+        saveState();
       }
-      if (Number.isFinite(Number(cur.wind_speed_10m))) {
-        bits.push(`${Math.round(cur.wind_speed_10m)} km/h wind`);
-      }
-      tiles += `<div class="detail-weather-tile">
-        <div class="weather-icon">${icon(info.icon)}</div>
-        <div>
-          <div class="detail-weather-label">Now in ${place}</div>
-          <div class="detail-weather-value">${Math.round(cur.temperature_2m)}°C</div>
-          <div class="detail-weather-desc">${escapeHtml(info.label)}${bits.length ? ` · ${escapeHtml(bits.join(" · "))}` : ""}</div>
-        </div>
-      </div>`;
-    }
-
-    if (daily && Array.isArray(daily.time)) {
-      const idx = daily.time.indexOf(v.date);
-      if (idx >= 0) {
-        const info = weatherInfo(daily.weather_code[idx], true);
-        const hi = Math.round(daily.temperature_2m_max[idx]);
-        const lo = Math.round(daily.temperature_2m_min[idx]);
-        const precip =
-          daily.precipitation_probability_max &&
-          daily.precipitation_probability_max[idx] != null
-            ? Math.round(daily.precipitation_probability_max[idx])
-            : null;
-        tiles += `<div class="detail-weather-tile">
-          <div class="weather-icon">${icon(info.icon)}</div>
-          <div>
-            <div class="detail-weather-label">On ${escapeHtml(formatDateShort(v.date))}</div>
-            <div class="detail-weather-value">${hi}° / ${lo}°</div>
-            <div class="detail-weather-desc">${escapeHtml(info.label)}${precip != null ? ` · ${precip}% precipitation` : ""}</div>
-          </div>
-        </div>`;
-      } else {
-        const past = v.date < localISODate();
-        tiles += `<div class="detail-weather-tile">
-          <div class="weather-icon">${icon(past ? "i-check" : "i-calendar")}</div>
-          <div>
-            <div class="detail-weather-label">On ${escapeHtml(formatDateShort(v.date))}</div>
-            <div class="detail-weather-value" style="font-size:17px">${past ? "Trip day has passed" : "Forecast opens 16 days out"}</div>
-            <div class="detail-weather-desc">${past ? "The trip is in your memories" : "Live day forecast appears closer to departure"}</div>
-          </div>
-        </div>`;
-      }
-    }
-
-    let forecast = "";
-    if (daily && Array.isArray(daily.time) && daily.time.length) {
-      forecast = `<h3 class="detail-card-title" style="margin-top:26px">Next 7 days</h3>
-        <div class="forecast-grid">${daily.time
-          .slice(0, 7)
-          .map((date, i) => {
-            const info = weatherInfo(daily.weather_code[i], true);
-            const hi = Math.round(daily.temperature_2m_max[i]);
-            const lo = Math.round(daily.temperature_2m_min[i]);
-            return `<div class="forecast-card">
-              <span class="forecast-card-day">${i === 0 ? "Today" : escapeHtml(weekdayShort(date))}</span>
-              ${icon(info.icon)}
-              <span class="forecast-card-temp">${hi}° <span>${lo}°</span></span>
-              <span class="forecast-card-desc">${escapeHtml(info.label)}</span>
-            </div>`;
-          })
-          .join("")}</div>`;
-    }
-
-    if (!tiles && !forecast) {
-      return `<div class="weather-empty" style="color:var(--text-mute)">${icon("w-cloud")}<span>No forecast data for this place right now.</span></div>`;
-    }
-    return `<div class="detail-weather-grid">${tiles}</div>${forecast}`;
-  }
-
-  async function hydrateDetailWeather(v) {
-    const el = $("#detailWeather");
-    if (!el) return;
-    el.innerHTML = `<div class="weather-loading" style="color:var(--text-mute)"><span class="spinner"></span><span>Loading forecast</span></div>`;
-    try {
-      const bundle = await fetchWeatherBundle(v.lat, v.lon);
-      if (!el.isConnected) return;
-      el.innerHTML = renderDetailWeatherInner(v, bundle);
-    } catch (err) {
-      if (!el.isConnected) return;
-      el.innerHTML = `<div class="weather-empty" style="color:var(--text-mute)">${icon("w-cloud")}<span>Weather did not load right now.</span></div>
-        <button class="btn btn-ghost" type="button" data-action="retry-detail-weather" data-id="${v.id}">${icon("i-refresh")}<span>Try again</span></button>`;
-    }
+      if (view.type === "detail" && view.id === v.id) renderDetailsBody();
+    });
   }
 
   function renderDetailsBody() {
-    const v = getVacation(view.id);
-    const container = $("#detailsView");
-    if (!container) return;
-    if (!v) {
-      container.innerHTML = "";
+    const host = $("#detailsView");
+    if (!host) return;
+    const list = $("#listView");
+    if (view.type !== "detail") {
+      host.hidden = true;
+      host.innerHTML = "";
+      if (list) list.hidden = false;
       return;
     }
-    const past = isTripPast(v);
-    const loc = getSavedLocation();
-    let distanceFact = "Location not set";
-    if (loc) {
-      const km = haversine(loc.lat, loc.lon, v.lat, v.lon);
-      distanceFact = `<span data-km="${km}">${formatDistance(km)}</span> from home`;
+    const v = getVacation(view.id);
+    if (!v) {
+      view = { type: "list", id: null };
+      host.hidden = true;
+      host.innerHTML = "";
+      if (list) list.hidden = false;
+      return;
     }
-
-    container.innerHTML = `<section class="detail-section">
+    host.hidden = false;
+    if (list) list.hidden = true;
+    host.dataset.tripId = v.id;
+    const { main, sub } = splitDestination(v.destination);
+    const km = distanceFromHome(v);
+    const loc = getSavedLocation();
+    const clock = localClockText(v);
+    const facts = [
+      ["i-pin", "Destination", sub ? `${main}, ${sub}` : main],
+      ["i-calendar", "Start date", formatDateLong(v.date)],
+      ["i-clock", "Countdown target", `${formatDateShort(v.date)} · midnight ${timeZoneLabel(v.timezone) || "local time"}`],
+      ["i-globe", "Local time", `<span data-local-clock="${escapeHtml(v.id)}">${escapeHtml(clock)}</span>`],
+      [
+        "i-route",
+        "Distance from home",
+        km != null
+          ? `<span data-km="${km}">${formatDistance(km)}</span> from ${escapeHtml((loc && loc.district) || "home")}`
+          : "Set a home base to measure",
+      ],
+      ["i-compass", "Timezone", v.timezone || "Not resolved yet"],
+    ];
+    host.innerHTML = `<section class="detail-section" aria-label="Trip details">
       <div class="detail-grid">
-        <div class="detail-card detail-card-soft">
-          <h2 class="detail-card-title">Notes</h2>
-          ${
-            v.notes
-              ? `<p class="detail-notes">${escapeHtml(v.notes)}</p>`
-              : `<p class="detail-notes-empty">No notes yet. Add packing ideas, bookings or places to eat.</p>`
-          }
+        <div class="detail-card">
+          <div class="detail-card-head">
+            <div>
+              <p class="eyebrow">Your notes</p>
+              <h2 class="detail-card-title">${escapeHtml(shortPlace(v.destination))} game plan</h2>
+            </div>
+          </div>
+          ${v.notes ? `<p class="detail-notes">${escapeHtml(v.notes)}</p>` : `<p class="detail-notes-empty">No notes yet. Add packing lists, booking references or where to eat in Edit trip.</p>`}
           <div class="detail-actions">
-            <button class="btn btn-dark" type="button" data-action="edit-trip" data-id="${v.id}">${icon("i-edit")}<span>Edit trip</span></button>
-            <button class="btn btn-ghost" type="button" data-action="share-trip" data-id="${v.id}">${icon("i-share")}<span>Share countdown</span></button>
-            <button class="btn btn-ghost" type="button" data-action="archive-trip" data-id="${v.id}">${icon(v.archived ? "i-refresh" : "i-check")}<span>${v.archived ? "Restore trip" : "Mark as done"}</span></button>
-            <button class="btn btn-ghost" type="button" data-action="delete-trip" data-id="${v.id}" style="color:var(--danger)">${icon("i-trash")}<span>Delete</span></button>
+            <button class="btn btn-ghost" type="button" data-action="go-home">${icon("i-arrow-left")}<span>All trips</span></button>
+            <button class="btn btn-accent" type="button" data-action="edit-trip" data-id="${escapeHtml(v.id)}">${icon("i-edit")}<span>Edit trip</span></button>
+            <button class="btn btn-ghost" type="button" data-action="share-trip" data-id="${escapeHtml(v.id)}">${icon("i-share")}<span>Share countdown</span></button>
+            <button class="btn btn-ghost" type="button" data-action="archive-trip" data-id="${escapeHtml(v.id)}">${icon(v.archived ? "i-refresh" : "i-check")}<span>${v.archived ? "Restore trip" : "Mark as done"}</span></button>
+            <button class="btn btn-danger-ghost" type="button" data-action="delete-trip" data-id="${escapeHtml(v.id)}">${icon("i-trash")}<span>Delete</span></button>
           </div>
         </div>
         <div class="detail-card">
-          <h2 class="detail-card-title">Trip facts</h2>
-          <div class="detail-facts">
-            <div class="fact"><span class="fact-icon">${icon("i-calendar")}</span><div><div class="fact-label">Start date</div><div class="fact-value">${escapeHtml(formatDateLong(v.date))}</div></div></div>
-            <div class="fact"><span class="fact-icon">${icon("i-clock")}</span><div><div class="fact-label">Local time</div><div class="fact-value"><span data-local-clock="${v.id}">${getLocalTimeInfo(v.timezone).time}</span>, ${escapeHtml(timeZoneLabel(v.timezone))}</div></div></div>
-            <div class="fact"><span class="fact-icon">${icon("i-route")}</span><div><div class="fact-label">Distance</div><div class="fact-value">${distanceFact}</div></div></div>
-            <div class="fact"><span class="fact-icon">${icon("i-pin")}</span><div><div class="fact-label">Coordinates</div><div class="fact-value">${v.lat.toFixed(4)}, ${v.lon.toFixed(4)}</div></div></div>
-            <div class="fact"><span class="fact-icon">${icon("i-check")}</span><div><div class="fact-label">Status</div><div class="fact-value">${past ? "Trip complete" : "Counting down"}</div></div></div>
+          <div class="detail-card-head">
+            <div>
+              <p class="eyebrow">At a glance</p>
+              <h3 class="detail-card-title">Trip facts</h3>
+            </div>
           </div>
-          ${!loc ? `<div class="detail-actions"><button class="btn btn-ghost" type="button" data-action="refresh-location">${icon("i-pin")}<span>Use my location for distance</span></button></div>` : ""}
+          <div class="detail-facts">
+            ${facts
+              .map(
+                (f) =>
+                  `<div class="fact"><span class="fact-icon">${icon(f[0])}</span><div><div class="fact-label">${f[1]}</div><div class="fact-value">${f[2]}</div></div></div>`,
+              )
+              .join("")}
+          </div>
+          ${detailWeatherHtml(v)}
         </div>
-      </div>
-      <div class="detail-card" style="margin-top:20px">
-        <h2 class="detail-card-title">Weather outlook</h2>
-        <div id="detailWeather"></div>
       </div>
     </section>`;
     hydrateDetailWeather(v);
   }
 
-  // ===== RENDER ROOT =====
-  function renderHero() {
-    const container = $("#heroContent");
-    if (!container) return;
-    const trip = getActiveTrip();
-    applyHeroSky(trip);
-    if (view.type === "detail" && trip) {
-      container.innerHTML = heroTripHtml(trip, true);
-      hydrateHeroWeather(trip);
-      updateHeroHomeCard();
-      return;
-    }
-    const upcoming = getUpcoming();
-    if (!upcoming.length) {
-      container.innerHTML = emptyHeroHtml();
-      return;
-    }
-    const v = upcoming[0];
-    container.innerHTML = heroTripHtml(v, false);
-    hydrateHeroWeather(v);
-    updateHeroHomeCard();
+  // ===== RENDER ORCHESTRATION =====
+  function updateDock() {
+    const dot = $("#dockDot");
+    if (dot) dot.hidden = getUpcoming().length === 0;
   }
 
   function render() {
-    applyTheme();
-    applyUnit();
+    applyHeroSky(getActiveTrip());
+    renderHero();
+    renderGrid();
+    renderMemories();
+    renderHomePanel();
+    renderDetailsBody();
     updateStorageInfo();
-
-    if (view.type === "detail" && !getVacation(view.id)) {
-      view = { type: "list", id: null };
-    }
-
-    const listView = $("#listView");
-    const detailsView = $("#detailsView");
-    const detail = view.type === "detail" ? getVacation(view.id) : null;
-
-    if (detail) {
-      if (listView) listView.hidden = true;
-      if (detailsView) detailsView.hidden = false;
-      renderHero();
-      renderDetailsBody();
-    } else {
-      if (listView) listView.hidden = false;
-      if (detailsView) {
-        detailsView.hidden = true;
-        detailsView.innerHTML = "";
-      }
-      renderHero();
-      renderGrid();
-      renderMemories();
-      renderHomePanel();
-    }
-
-    if (
-      getSavedLocation() &&
-      !homeData &&
-      !homeWeatherLoading &&
-      !homeWeatherError
-    ) {
-      loadHomeWeather();
-    }
-    startTicker();
+    applyUnit();
+    refreshDistances();
+    updateDock();
+    refreshSheetIfOpen();
   }
 
   // ===== TICKER =====
-  function bump(el) {
-    if (
-      window.matchMedia &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      return;
-    }
-    el.classList.remove("bump");
-    void el.offsetWidth;
-    el.classList.add("bump");
-  }
-
   function updateClock() {
-    const remainingCache = new Map();
-    $$("[data-trip-countdown]").forEach((el) => {
-      const v = getVacation(el.dataset.tripCountdown);
-      if (!v) return;
-      let t = remainingCache.get(v.id);
-      if (!t) {
-        t = timeRemaining(v);
-        remainingCache.set(v.id, t);
+    for (const v of state.vacations) {
+      if (!v) continue;
+      const past = isTripPast(v);
+      const t = timeRemaining(v);
+      const vals = {
+        days: pad(t.days),
+        hours: pad(t.hours),
+        minutes: pad(t.minutes),
+        seconds: pad(t.seconds),
+      };
+      $$("[data-countdown-for]").forEach((wrap) => {
+        if (wrap.dataset.countdownFor !== v.id) return;
+        $$("[data-unit]", wrap).forEach((el) => {
+          const next = past ? "00" : vals[el.dataset.unit];
+          if (next != null && el.textContent !== next) {
+            el.textContent = next;
+            if (!past) {
+              el.classList.remove("bump");
+              void el.offsetWidth;
+              el.classList.add("bump");
+            }
+          }
+        });
+      });
+      if (!past) {
+        const percent = progressPercent(v);
+        $$("[data-progress-for]").forEach((block) => {
+          if (block.dataset.progressFor !== v.id) return;
+          const run = $("[data-progress-run]", block);
+          if (!run) return;
+          const pct = String(percent);
+          if (run.dataset.pct === pct) return;
+          run.style.width = `${percent}%`;
+          run.dataset.empty = String(percent <= 0);
+          run.dataset.pct = pct;
+          const track = $(".progress-track", block);
+          if (track) track.setAttribute("aria-valuenow", pct);
+          const pctEl = $("[data-progress-percent]", block);
+          if (pctEl) pctEl.textContent = pct;
+          const labelEl = $("[data-progress-label]", block);
+          if (labelEl) labelEl.textContent = progressLabel(v, percent);
+          const capEl = $("[data-progress-caption]", block);
+          if (capEl) capEl.textContent = progressCaption(v, percent);
+        });
       }
-      const unit = el.dataset.unit;
-      const val = pad(t[unit]);
-      if (el.textContent !== val) {
-        el.textContent = val;
-        bump(el);
-      }
-    });
-
-    const progressCache = new Map();
-    $$("[data-progress-fill]").forEach((el) => {
-      const v = getVacation(el.dataset.progressFill);
-      if (!v) return;
-      let p = progressCache.get(v.id);
-      if (p == null) {
-        p = progressPercent(v);
-        progressCache.set(v.id, p);
-      }
-      const scale = `scaleX(${p / 100})`;
-      if (el.style.transform !== scale) el.style.transform = scale;
-      const track = el.closest(".progress-track");
-      if (track && track.getAttribute("aria-valuenow") !== String(p)) {
-        track.setAttribute("aria-valuenow", String(p));
-      }
-    });
-
-    progressCache.forEach((p, id) => {
+    }
+    // Clocks in destination timezones
+    const clockIds = new Set();
+    $$("[data-local-clock]").forEach((el) => clockIds.add(el.dataset.localClock));
+    clockIds.forEach((id) => {
       const v = getVacation(id);
       if (!v) return;
-      $$(`[data-progress-percent="${id}"]`).forEach((el) => {
-        const val = String(p);
-        if (el.textContent !== val) el.textContent = val;
-      });
-      const label = progressLabel(v, p);
-      $$(`[data-progress-label="${id}"]`).forEach((el) => {
-        if (el.textContent !== label) el.textContent = label;
-      });
-      const caption = progressCaption(v, p);
-      $$(`[data-progress-caption="${id}"]`).forEach((el) => {
-        if (el.textContent !== caption) el.textContent = caption;
+      const text = localClockText(v);
+      $$("[data-local-clock]").forEach((el) => {
+        if (el.dataset.localClock === id && el.textContent !== text) el.textContent = text;
       });
     });
-
-    $$("[data-local-clock]").forEach((el) => {
-      const v = getVacation(el.dataset.localClock);
-      if (!v) return;
-      const time = getLocalTimeInfo(v.timezone).time;
-      if (el.textContent !== time) el.textContent = time;
-    });
-
     const active = getActiveTrip();
-    if (active) applyHeroSky(active);
+    applyHeroSky(active);
+    if (active && !isTripPast(active)) updateRoutePlane(progressPercent(active), true);
+    else updateRoutePlane(0, false);
   }
 
   function startTicker() {
     if (countdownTimer) clearInterval(countdownTimer);
-    updateClock();
     countdownTimer = setInterval(updateClock, 1000);
   }
 
   // ===== LOCATION =====
-  let locationPromise = null;
-
-  function requestLocation(force = false) {
-    const saved = getSavedLocation();
-    if (!force && saved) {
-      userLocation = { lat: saved.lat, lon: saved.lon };
-      userPlace = saved.district || "";
-      return Promise.resolve({
-        lat: saved.lat,
-        lon: saved.lon,
-        district: saved.district || "",
-      });
-    }
-    if (locationBusy && locationPromise) return locationPromise;
-    if (!navigator.geolocation) {
-      locError = "This browser does not support location.";
+  async function requestLocation() {
+    if (locationBusy) return;
+    if (!("geolocation" in navigator)) {
+      locError = "Location is not available in this browser.";
       renderHomePanel();
-      updateHeroHomeCard();
-      return Promise.resolve(null);
+      return;
     }
-
     locationBusy = true;
     locError = "";
-    homeWeatherError = "";
     renderHomePanel();
-    updateHeroHomeCard();
-
-    locationPromise = new Promise((resolve) => {
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          const lat = Number(pos.coords.latitude.toFixed(5));
-          const lon = Number(pos.coords.longitude.toFixed(5));
-          const place = await reverseGeocode(lat, lon);
-          userLocation = { lat, lon };
-          userPlace = place;
-          state.settings.currentLocation = {
-            lat,
-            lon,
-            district: place,
-            fetchedAt: new Date().toISOString(),
-          };
-          homeData = null;
-          homeWeatherError = "";
-          locationBusy = false;
-          locationPromise = null;
-          saveState();
-          resolve({ lat, lon, district: place });
-          render();
-          loadHomeWeather(true);
-        },
-        (err) => {
-          locationBusy = false;
-          locationPromise = null;
-          if (err && err.code === 1) {
-            locError =
-              "Location permission is blocked. Allow location for this site in your browser settings.";
-          } else if (err && err.code === 2) {
-            locError = "Your location is not available right now.";
-          } else if (err && err.code === 3) {
-            locError = "Location request timed out. Try again.";
-          } else {
-            locError = "Could not read your location.";
-          }
-          renderHomePanel();
-          updateHeroHomeCard();
-          resolve(null);
-        },
-        { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
-      );
-    });
-    return locationPromise;
-  }
-
-  // ===== QUICK CITIES =====
-  const QUICK_CITIES = {
-    Paris: {
-      destination: "Paris, France",
-      lat: 48.8566,
-      lon: 2.3522,
-      timezone: "Europe/Paris",
-    },
-    Tokyo: {
-      destination: "Tokyo, Japan",
-      lat: 35.6762,
-      lon: 139.6503,
-      timezone: "Asia/Tokyo",
-    },
-    Lisbon: {
-      destination: "Lisbon, Portugal",
-      lat: 38.7223,
-      lon: -9.1393,
-      timezone: "Europe/Lisbon",
-    },
-    Bali: {
-      destination: "Bali, Indonesia",
-      lat: -8.4095,
-      lon: 115.1889,
-      timezone: "Asia/Makassar",
-    },
-    "New York": {
-      destination: "New York, New York, United States",
-      lat: 40.7128,
-      lon: -74.006,
-      timezone: "America/New_York",
-    },
-  };
-
-  // ===== MODAL AND SCROLL LOCK =====
-  const tripModal = $("#tripModal");
-  const confirmModal = $("#confirmModal");
-  const importFileInput = $("#importFile");
-  const tripForm = $("#tripForm");
-  const destInput = $("#destInput");
-  const suggestionsBox = $("#suggestions");
-  const destStatus = $("#destStatus");
-  const comboSpinner = $("#comboSpinner");
-  const selectedPlaceMeta = $("#selectedPlaceMeta");
-  const formError = $("#formError");
-  const dateInput = $("#dateInput");
-  const notesInput = $("#notesInput");
-  const tripIdInput = $("#tripId");
-  const saveTripBtn = $("#saveTripBtn");
-  const modalTitle = $("#modalTitle");
-
-  function lockScroll() {
-    document.body.style.overflow = "hidden";
-  }
-
-  function unlockScrollIfNeeded() {
-    const anyOpen =
-      (tripModal && !tripModal.hidden) || (confirmModal && !confirmModal.hidden);
-    if (!anyOpen) document.body.style.overflow = "";
-  }
-
-  function openModal(vacation = null) {
-    tripModalLastFocus = document.activeElement;
-    selectedPlace = null;
-    suggestions = [];
-    activeSuggestion = -1;
-    if (searchController) {
-      searchController.abort();
-      searchController = null;
-    }
-    clearTimeout(searchTimer);
-    searchSeq++;
-    tripForm.reset();
-    formError.hidden = true;
-    formError.textContent = "";
-    destInput.setAttribute("aria-invalid", "false");
-    dateInput.setAttribute("aria-invalid", "false");
-    closeSuggestions();
-    comboSpinner.hidden = true;
-    selectedPlaceMeta.hidden = true;
-    selectedPlaceMeta.innerHTML = "";
-    modalTitle.textContent = vacation ? "Edit trip" : "Plan a trip";
-    saveTripBtn.textContent = vacation ? "Save changes" : "Save trip";
-    tripIdInput.value = vacation ? vacation.id : "";
-    dateInput.min = vacation ? "" : localISODate();
-
-    if (vacation) {
-      selectedPlace = {
-        destination: vacation.destination,
-        lat: vacation.lat,
-        lon: vacation.lon,
-        timezone: vacation.timezone || null,
+    refreshSheetIfOpen("settings");
+    try {
+      const pos = await new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: false,
+          timeout: 10000,
+          maximumAge: 300000,
+        });
+      });
+      const lat = Number(pos.coords.latitude);
+      const lon = Number(pos.coords.longitude);
+      let district = "";
+      try {
+        district = await reverseGeocode(lat, lon);
+      } catch (err) {
+        district = "";
+      }
+      state.settings.currentLocation = {
+        lat,
+        lon,
+        district: district || "Current location",
+        fetchedAt: new Date().toISOString(),
       };
-      destInput.value = vacation.destination;
-      dateInput.value = vacation.date;
-      notesInput.value = vacation.notes || "";
-      showSelectedPlace();
-      setSuggestionsStatus("Edit the destination or keep it as is.");
-    } else {
-      setSuggestionsStatus("Type at least 2 letters, then pick a place.");
-    }
-
-    tripModal.hidden = false;
-    lockScroll();
-    setTimeout(() => destInput.focus(), 60);
-  }
-
-  function closeModal() {
-    if (!tripModal || tripModal.hidden) return;
-    tripModal.hidden = true;
-    if (searchController) {
-      searchController.abort();
-      searchController = null;
-    }
-    clearTimeout(searchTimer);
-    searchSeq++;
-    closeSuggestions();
-    unlockScrollIfNeeded();
-    if (tripModalLastFocus && tripModalLastFocus.isConnected) {
-      tripModalLastFocus.focus();
+      saveState();
+      toast(`Home base set to ${state.settings.currentLocation.district}`);
+    } catch (err) {
+      const code = err && err.code;
+      locError =
+        code === 1
+          ? "Location permission was blocked. Allow it in your browser or keep planning without distance."
+          : code === 2
+            ? "Your location isn't available right now."
+            : code === 3
+              ? "Finding your location took too long. Try again."
+              : "Couldn't get your location.";
+    } finally {
+      locationBusy = false;
+      render();
     }
   }
 
-  function askConfirm({ title, message, okText, danger = true }) {
+  function forgetLocation() {
+    state.settings.currentLocation = null;
+    locError = "";
+    saveState();
+    toast("Home location removed");
+    render();
+  }
+
+  // ===== CONFIRM DIALOG =====
+  function askConfirm({ title = "Are you sure?", message = "", okText = "Confirm" } = {}) {
     return new Promise((resolve) => {
-      confirmLastFocus = document.activeElement;
-      $("#confirmTitle").textContent = title || "Are you sure?";
-      $("#confirmMessage").textContent = message || "";
-      const ok = $("#confirmOk");
-      ok.textContent = okText || "Confirm";
-      ok.className = `btn ${danger ? "btn-danger" : "btn-dark"}`;
-      confirmModal.hidden = false;
-      lockScroll();
-      setTimeout(() => ok.focus(), 40);
+      const modal = $("#confirmModal");
+      if (!modal) {
+        resolve(false);
+        return;
+      }
+      if (confirmResolver) {
+        const prev = confirmResolver;
+        confirmResolver = null;
+        prev(false);
+      }
       confirmResolver = resolve;
+      confirmLastFocus = document.activeElement;
+      const t = $("#confirmTitle");
+      const m = $("#confirmMessage");
+      const ok = $("#confirmOk");
+      if (t) t.textContent = title;
+      if (m) m.textContent = message;
+      if (ok) ok.textContent = okText;
+      modal.hidden = false;
+      lockScroll();
+      requestAnimationFrame(() => {
+        const cancel = $("#confirmCancel");
+        if (cancel) cancel.focus();
+      });
     });
   }
 
   function closeConfirm(result) {
-    if (!confirmResolver) return;
-    const resolve = confirmResolver;
+    const modal = $("#confirmModal");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    const resolver = confirmResolver;
     confirmResolver = null;
-    confirmModal.hidden = true;
     unlockScrollIfNeeded();
-    if (confirmLastFocus && confirmLastFocus.isConnected) {
+    if (confirmLastFocus && document.contains(confirmLastFocus) && typeof confirmLastFocus.focus === "function") {
       confirmLastFocus.focus();
     }
-    resolve(result);
+    confirmLastFocus = null;
+    if (resolver) resolver(Boolean(result));
+  }
+
+  // ===== EXPORT / IMPORT =====
+  function exportTrips() {
+    try {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `when-is-my-trip-${localISODate()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast("Backup downloaded");
+    } catch (err) {
+      toast("Couldn't export right now");
+    }
+  }
+
+  function isValidISODate(s) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s || ""))) return false;
+    const [y, m, d] = String(s).split("-").map(Number);
+    const dt = new Date(y, m - 1, d);
+    return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+  }
+
+  async function handleImportFile(event) {
+    const input = event.target;
+    const file = input.files && input.files[0];
+    input.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const list = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.vacations) ? parsed.vacations : null;
+      if (!list) throw new Error("Invalid backup");
+      const imported = list
+        .filter(
+          (v) =>
+            v &&
+            typeof v.destination === "string" &&
+            v.destination.trim() &&
+            isValidISODate(v.date) &&
+            Number.isFinite(Number(v.lat)) &&
+            Number.isFinite(Number(v.lon)),
+        )
+        .map(normalizeVacation);
+      if (!imported.length && list.length) throw new Error("No valid trips");
+      state.vacations = imported;
+      if (parsed && parsed.settings && typeof parsed.settings === "object" && !Array.isArray(parsed)) {
+        const s = parsed.settings;
+        if (s.theme === "light" || s.theme === "dark" || s.theme === null) state.settings.theme = s.theme;
+        if (s.distanceUnit === "km" || s.distanceUnit === "mi") state.settings.distanceUnit = s.distanceUnit;
+        const loc = s.currentLocation;
+        if (loc && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lon))) {
+          state.settings.currentLocation = {
+            lat: Number(loc.lat),
+            lon: Number(loc.lon),
+            district: loc.district ? String(loc.district) : "",
+            fetchedAt: loc.fetchedAt || new Date().toISOString(),
+          };
+        } else if (loc === null) {
+          state.settings.currentLocation = null;
+        }
+      }
+      saveState();
+      applyTheme();
+      applyUnit();
+      view = { type: "list", id: null };
+      render();
+      toast(`Imported ${imported.length} ${imported.length === 1 ? "trip" : "trips"}`);
+    } catch (err) {
+      toast("That file isn't a valid trip backup");
+    }
+  }
+
+  // ===== TRIP MODAL =====
+  function anyOverlayOpen() {
+    return $$(".overlay").some((o) => !o.hidden);
+  }
+
+  function lockScroll() {
+    document.body.classList.add("no-scroll");
+  }
+
+  function unlockScrollIfNeeded() {
+    if (!anyOverlayOpen()) document.body.classList.remove("no-scroll");
+  }
+
+  function clearFormError() {
+    const err = $("#formError");
+    if (err) {
+      err.hidden = true;
+      err.textContent = "";
+    }
+    const d = $("#destInput");
+    const dt = $("#dateInput");
+    if (d) d.removeAttribute("aria-invalid");
+    if (dt) dt.removeAttribute("aria-invalid");
   }
 
   function showFormError(message, field) {
-    formError.textContent = message;
-    formError.hidden = false;
+    const err = $("#formError");
+    if (!err) return;
+    err.textContent = message;
+    err.hidden = false;
     if (field) {
       field.setAttribute("aria-invalid", "true");
       field.focus();
     }
   }
 
-  // ===== AUTOCOMPLETE =====
-  function setSuggestionsStatus(text, isError = false) {
-    if (!destStatus) return;
-    destStatus.textContent = text;
-    destStatus.classList.toggle("is-error", Boolean(isError));
+  function setDestStatus(text, isError = false) {
+    const el = $("#destStatus");
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle("is-error", Boolean(isError));
   }
 
   function showSelectedPlace() {
+    const meta = $("#selectedPlaceMeta");
+    const input = $("#destInput");
+    if (input) input.removeAttribute("aria-invalid");
+    clearFormError();
     if (!selectedPlace) {
-      selectedPlaceMeta.hidden = true;
-      selectedPlaceMeta.innerHTML = "";
+      if (meta) {
+        meta.hidden = true;
+        meta.innerHTML = "";
+      }
       return;
     }
-    const tz = selectedPlace.timezone
-      ? ` · ${timeZoneLabel(selectedPlace.timezone)} time`
-      : "";
-    selectedPlaceMeta.hidden = false;
-    selectedPlaceMeta.innerHTML = `${icon("i-check")}<span>${escapeHtml(selectedPlace.destination)}${escapeHtml(tz)}</span>`;
+    if (meta) {
+      meta.hidden = false;
+      meta.innerHTML = `${icon("i-pin")}<span>${escapeHtml(selectedPlace.label)} · ${Number(selectedPlace.lat).toFixed(3)}, ${Number(selectedPlace.lon).toFixed(3)}</span>`;
+    }
+    setDestStatus("Place selected. You can save the trip.");
+  }
+
+  function openModal(vacation = null, prefillPlace = null) {
+    const modal = $("#tripModal");
+    const form = $("#tripForm");
+    if (!modal || !form) return;
+    form.reset();
+    clearFormError();
+    cancelSearch();
+    closeSuggestions();
+    const tripId = $("#tripId");
+    const destInput = $("#destInput");
+    const dateInput = $("#dateInput");
+    const notesInput = $("#notesInput");
+    const btn = $("#saveTripBtn");
+    if (tripId) tripId.value = vacation ? vacation.id : "";
+    const eyebrow = $("#modalEyebrow");
+    const title = $("#modalTitle");
+    if (eyebrow) eyebrow.textContent = vacation ? "Edit boarding pass" : "New boarding pass";
+    if (title) title.textContent = vacation ? "Edit trip" : "Plan a trip";
+    if (btn) btn.textContent = vacation ? "Save changes" : "Save trip";
+    setDestStatus("Type at least 2 letters, then pick a place.");
+    const meta = $("#selectedPlaceMeta");
+    if (meta) {
+      meta.hidden = true;
+      meta.innerHTML = "";
+    }
+    const spinner = $("#comboSpinner");
+    if (spinner) spinner.hidden = true;
+    if (dateInput) dateInput.value = vacation ? vacation.date : addDaysISO(30);
+    if (notesInput) notesInput.value = vacation ? vacation.notes : "";
+    selectedPlace = null;
+    if (vacation) {
+      selectedPlace = {
+        name: splitDestination(vacation.destination).main,
+        label: vacation.destination,
+        lat: vacation.lat,
+        lon: vacation.lon,
+        timezone: vacation.timezone || null,
+        country: "",
+        admin: "",
+        cc: "",
+        population: 0,
+        source: "saved",
+      };
+      if (destInput) destInput.value = vacation.destination;
+      showSelectedPlace();
+    } else if (prefillPlace) {
+      selectedPlace = { ...prefillPlace };
+      if (destInput) destInput.value = prefillPlace.label;
+      showSelectedPlace();
+    } else if (destInput) {
+      destInput.value = "";
+    }
+    tripModalLastFocus = document.activeElement;
+    modal.hidden = false;
+    lockScroll();
+    requestAnimationFrame(() => {
+      const target = vacation || prefillPlace ? dateInput : destInput;
+      if (target) target.focus();
+    });
+  }
+
+  function closeModal(restoreFocus = true) {
+    const modal = $("#tripModal");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    cancelSearch();
+    closeSuggestions();
+    unlockScrollIfNeeded();
+    if (restoreFocus && tripModalLastFocus && document.contains(tripModalLastFocus) && typeof tripModalLastFocus.focus === "function") {
+      tripModalLastFocus.focus();
+    }
+    tripModalLastFocus = null;
+  }
+
+  // ===== PLACE AUTOCOMPLETE =====
+  function cancelSearch() {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    if (searchController) {
+      try {
+        searchController.abort();
+      } catch (err) {
+        /* ignore */
+      }
+      searchController = null;
+    }
+    const sp = $("#comboSpinner");
+    if (sp) sp.hidden = true;
   }
 
   function closeSuggestions() {
-    if (!suggestionsBox) return;
-    suggestionsBox.hidden = true;
-    destInput.setAttribute("aria-expanded", "false");
-    destInput.removeAttribute("aria-activedescendant");
+    const box = $("#suggestions");
+    const input = $("#destInput");
+    if (box) {
+      box.hidden = true;
+      box.innerHTML = "";
+    }
+    if (input) {
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    }
+    suggestions = [];
     activeSuggestion = -1;
   }
 
-  function renderSuggestions(list) {
+  function renderSuggestions(list, query) {
+    const box = $("#suggestions");
+    const input = $("#destInput");
+    if (!box || !input) return;
     suggestions = list;
     activeSuggestion = -1;
-    destInput.removeAttribute("aria-activedescendant");
+    input.removeAttribute("aria-activedescendant");
     if (!list.length) {
-      suggestionsBox.innerHTML = `<div class="suggestion-note">No places found. Try a nearby city or check the spelling.</div>`;
-      suggestionsBox.hidden = false;
-      destInput.setAttribute("aria-expanded", "true");
-      return;
+      box.innerHTML = `<div class="suggestion-note">${icon("i-search")}<span>No places match “<strong>${escapeHtml(query)}</strong>”. Try a nearby city or add a country.</span></div>`;
+    } else {
+      box.innerHTML = list
+        .map((p, i) => {
+          const badge = (p.cc || (p.country || p.name || "?").slice(0, 2)).toUpperCase().slice(0, 2);
+          const meta = [p.admin, p.country].filter(Boolean).join(", ") || "Place";
+          return `<button class="suggestion-item" type="button" role="option" id="sug-${i}" data-suggestion-index="${i}" aria-selected="false">
+            <span class="suggestion-badge">${escapeHtml(badge)}</span>
+            <span class="suggestion-text"><span class="suggestion-name">${escapeHtml(p.name)}</span><span class="suggestion-meta">${escapeHtml(meta)}</span></span>
+            ${icon("i-arrow-right", "icon suggestion-go")}
+          </button>`;
+        })
+        .join("");
     }
-    suggestionsBox.innerHTML = list
-      .map(
-        (r, i) => `<button type="button" class="suggestion-item" role="option" id="sug-${i}" data-idx="${i}" aria-selected="false">
-          <span class="suggestion-pin">${icon("i-pin")}</span>
-          <span class="suggestion-text">
-            <span class="suggestion-name">${escapeHtml(r.name)}</span>
-            <span class="suggestion-meta">${escapeHtml(r.meta || r.label)}</span>
-          </span>
-        </button>`,
-      )
-      .join("");
-    suggestionsBox.hidden = false;
-    destInput.setAttribute("aria-expanded", "true");
+    box.hidden = false;
+    input.setAttribute("aria-expanded", "true");
   }
 
   function setActiveSuggestion(index) {
-    const items = $$(".suggestion-item", suggestionsBox);
+    const box = $("#suggestions");
+    if (!box) return;
+    const items = $$(".suggestion-item", box);
     if (!items.length) return;
-    activeSuggestion = (index + items.length) % items.length;
+    activeSuggestion = ((index % items.length) + items.length) % items.length;
     items.forEach((el, i) => {
-      const active = i === activeSuggestion;
-      el.classList.toggle("is-active", active);
-      el.setAttribute("aria-selected", active ? "true" : "false");
-      if (active) {
-        destInput.setAttribute("aria-activedescendant", el.id);
-        el.scrollIntoView({ block: "nearest" });
-      }
+      const on = i === activeSuggestion;
+      el.classList.toggle("is-active", on);
+      el.setAttribute("aria-selected", String(on));
     });
+    const active = items[activeSuggestion];
+    const input = $("#destInput");
+    if (input && active) input.setAttribute("aria-activedescendant", active.id);
+    if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" });
   }
 
   function chooseSuggestion(index) {
-    const r = suggestions[index];
-    if (!r) return;
-    selectedPlace = {
-      destination: r.label,
-      lat: r.lat,
-      lon: r.lon,
-      timezone: r.timezone || null,
-    };
-    destInput.value = r.label;
-    destInput.setAttribute("aria-invalid", "false");
-    formError.hidden = true;
-    showSelectedPlace();
+    const p = suggestions[index];
+    if (!p) return;
+    selectedPlace = { ...p };
+    const input = $("#destInput");
+    if (input) input.value = p.label;
     closeSuggestions();
-    comboSpinner.hidden = true;
-    setSuggestionsStatus("Place selected. Add your start date.");
-    if (!dateInput.value) {
-      setTimeout(() => dateInput.focus(), 30);
-    } else {
-      destInput.blur();
-    }
+    showSelectedPlace();
+    if (input) input.focus();
   }
 
   async function performSearch(query) {
-    const seq = ++searchSeq;
-    if (searchController) searchController.abort();
+    const token = ++searchSeq;
+    if (searchController) {
+      try {
+        searchController.abort();
+      } catch (err) {
+        /* ignore */
+      }
+    }
     searchController = new AbortController();
-    comboSpinner.hidden = false;
-    setSuggestionsStatus("Searching places...");
+    const signal = searchController.signal;
+    const spinner = $("#comboSpinner");
+    if (spinner) spinner.hidden = false;
+    setDestStatus("Searching places…");
     try {
-      const results = await searchPlaces(query, searchController.signal);
-      if (seq !== searchSeq) return;
-      comboSpinner.hidden = true;
-      renderSuggestions(results);
+      const results = await searchPlaces(query, signal);
+      if (token !== searchSeq) return;
+      lastSuggestionQuery = query;
+      renderSuggestions(results, query);
       if (results.length) {
-        setSuggestionsStatus("Matches ready. Use arrow keys and Enter to pick one.");
+        setDestStatus(`${results.length} ${results.length === 1 ? "place" : "places"} found — use ↑ ↓ and Enter, or tap one.`);
       } else {
-        setSuggestionsStatus("No matches found. Check the spelling or try a nearby city.", true);
+        setDestStatus(`No places match “${query}”. Try a nearby city or add a country.`);
       }
     } catch (err) {
       if (err && err.name === "AbortError") return;
-      if (seq !== searchSeq) return;
-      comboSpinner.hidden = true;
-      renderSuggestions([]);
-      setSuggestionsStatus("Place search is not available right now. Try again in a moment.", true);
+      if (token !== searchSeq) return;
+      suggestions = [];
+      activeSuggestion = -1;
+      const box = $("#suggestions");
+      const input = $("#destInput");
+      if (box) {
+        box.innerHTML = `<div class="suggestion-note">${icon("i-cloud")}<span>Place search is offline. Check your connection and try again.</span></div>`;
+        box.hidden = false;
+      }
+      if (input) input.setAttribute("aria-expanded", "true");
+      setDestStatus("Place search is offline. Try again in a moment.", true);
+    } finally {
+      if (token === searchSeq) {
+        const sp = $("#comboSpinner");
+        if (sp) sp.hidden = true;
+      }
     }
   }
 
-  destInput.addEventListener("input", () => {
-    const query = destInput.value.trim();
-    if (selectedPlace && query !== selectedPlace.destination) {
+  function onDestInput() {
+    const input = $("#destInput");
+    if (!input) return;
+    const query = input.value.trim();
+    if (selectedPlace && query !== selectedPlace.label) {
       selectedPlace = null;
-      showSelectedPlace();
+      const meta = $("#selectedPlaceMeta");
+      if (meta) meta.hidden = true;
     }
-    formError.hidden = true;
-    destInput.setAttribute("aria-invalid", "false");
-    clearTimeout(searchTimer);
-    if (searchController) {
-      searchController.abort();
-      searchController = null;
-    }
-    searchSeq++;
-    comboSpinner.hidden = true;
+    clearFormError();
     if (query.length < 2) {
-      suggestions = [];
+      cancelSearch();
       closeSuggestions();
-      setSuggestionsStatus("Type at least 2 letters, then pick a place.");
+      setDestStatus("Type at least 2 letters, then pick a place.");
       return;
     }
-    setSuggestionsStatus("Searching places...");
-    comboSpinner.hidden = false;
-    searchTimer = setTimeout(() => performSearch(query), 280);
-  });
+    cancelSearch();
+    searchSeq += 1; // invalidate anything still in flight
+    setDestStatus("Searching places…");
+    const sp = $("#comboSpinner");
+    if (sp) sp.hidden = false;
+    searchTimer = setTimeout(() => {
+      const current = input.value.trim();
+      if (current.length >= 2) performSearch(current);
+    }, 200);
+  }
 
-  destInput.addEventListener("keydown", (e) => {
+  function onDestKeydown(e) {
+    const input = e.target;
+    const box = $("#suggestions");
+    const open = box && !box.hidden;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (suggestionsBox.hidden || !suggestions.length) return;
-      setActiveSuggestion(activeSuggestion + 1);
+      if (!open) {
+        const q = input.value.trim();
+        if (q.length >= 2) {
+          clearTimeout(searchTimer);
+          performSearch(q);
+        }
+        return;
+      }
+      if (!suggestions.length) return;
+      setActiveSuggestion(activeSuggestion < 0 ? 0 : activeSuggestion + 1);
     } else if (e.key === "ArrowUp") {
+      if (!open || !suggestions.length) return;
       e.preventDefault();
-      if (suggestionsBox.hidden || !suggestions.length) return;
-      setActiveSuggestion(activeSuggestion - 1);
+      setActiveSuggestion(activeSuggestion <= 0 ? suggestions.length - 1 : activeSuggestion - 1);
     } else if (e.key === "Enter") {
-      if (
-        !suggestionsBox.hidden &&
-        activeSuggestion >= 0 &&
-        suggestions[activeSuggestion]
-      ) {
+      if (open) {
         e.preventDefault();
-        chooseSuggestion(activeSuggestion);
+        if (suggestions.length) chooseSuggestion(activeSuggestion >= 0 ? activeSuggestion : 0);
       }
     } else if (e.key === "Escape") {
-      if (!suggestionsBox.hidden) {
+      if (open) {
         e.preventDefault();
         e.stopPropagation();
         closeSuggestions();
-        setSuggestionsStatus("Type at least 2 letters, then pick a place.");
       }
-    } else if (e.key === "Tab") {
-      closeSuggestions();
-    }
-  });
-
-  suggestionsBox.addEventListener("mousedown", (e) => e.preventDefault());
-  suggestionsBox.addEventListener("click", (e) => {
-    const btn = e.target.closest(".suggestion-item");
-    if (!btn) return;
-    chooseSuggestion(Number(btn.dataset.idx));
-  });
-
-  destInput.addEventListener("blur", () => {
-    setTimeout(() => {
-      if (!suggestionsBox.contains(document.activeElement)) closeSuggestions();
-    }, 150);
-  });
-
-  document.addEventListener("mousedown", (e) => {
-    if (!suggestionsBox || suggestionsBox.hidden) return;
-    if (!e.target.closest(".combo") && !e.target.closest("#suggestions")) {
-      closeSuggestions();
-    }
-  });
-
-  // ===== TRIP FORM =====
-  function quickStart(name) {
-    const city = QUICK_CITIES[name];
-    openModal();
-    if (city) {
-      selectedPlace = { ...city };
-      destInput.value = city.destination;
-      showSelectedPlace();
-      setSuggestionsStatus("City filled in. Choose your start date.");
-      setTimeout(() => dateInput.focus(), 100);
-    } else {
-      setTimeout(() => destInput.focus(), 100);
     }
   }
 
-  tripForm.addEventListener("submit", async (e) => {
+  // ===== SAVE TRIP =====
+  async function handleTripSubmit(e) {
     e.preventDefault();
-    formError.hidden = true;
-    formError.textContent = "";
-    const id = tripIdInput.value;
-    const destValue = destInput.value.trim();
+    clearFormError();
+    const destInput = $("#destInput");
+    const dateInput = $("#dateInput");
+    const notesInput = $("#notesInput");
+    const saveBtn = $("#saveTripBtn");
+    if (!destInput || !dateInput || !notesInput || !saveBtn) return;
+    const query = (destInput.value || "").trim();
+    if (!selectedPlace || !query) {
+      showFormError(query ? "Pick a place from the suggestions so we know where it is." : "Add a destination to plan your trip.", destInput);
+      return;
+    }
     const date = dateInput.value;
-    const notes = notesInput.value.trim();
-
-    if (!destValue) {
-      showFormError("Add a destination first.", destInput);
+    if (!isValidISODate(date)) {
+      showFormError("Choose a trip start date.", dateInput);
       return;
     }
-    if (!date) {
-      showFormError("Choose a start date.", dateInput);
-      return;
-    }
-    if (!id && date < localISODate()) {
-      showFormError("Pick today or a later date.", dateInput);
-      return;
-    }
-
-    let place = selectedPlace;
-    if (!place || place.destination !== destValue) {
-      const original = saveTripBtn.textContent;
-      saveTripBtn.disabled = true;
-      saveTripBtn.textContent = "Finding place...";
-      try {
-        if (searchController) searchController.abort();
-        searchController = new AbortController();
-        const results = await searchPlaces(destValue, searchController.signal);
-        if (results.length) {
-          place = {
-            destination: results[0].label,
-            lat: results[0].lat,
-            lon: results[0].lon,
-            timezone: results[0].timezone || null,
-          };
-        }
-      } catch (err) {
-        // handled below
-      }
-      saveTripBtn.disabled = false;
-      saveTripBtn.textContent = original;
-      if (!place) {
-        showFormError(
-          "Pick a destination from the suggestion list so weather and distance work.",
-          destInput,
-        );
-        return;
-      }
-    }
-
-    if (id) {
-      const existing = getVacation(id);
-      if (!existing) {
-        showFormError("That trip no longer exists.", destInput);
-        return;
-      }
-      existing.destination = place.destination;
-      existing.lat = place.lat;
-      existing.lon = place.lon;
-      existing.timezone = place.timezone || existing.timezone || null;
-      existing.date = date;
-      existing.notes = notes;
-    } else {
-      state.vacations.push({
-        id: uuid(),
-        destination: place.destination,
-        lat: place.lat,
-        lon: place.lon,
-        timezone: place.timezone || null,
-        date,
-        notes,
-        archived: false,
-        createdAt: localISODate(),
-        startAt: new Date().toISOString(),
-        completedAt: null,
-      });
-    }
-    saveState();
-    closeModal();
-    toast(id ? "Trip updated" : "Trip saved. Countdown started.");
-    render();
-    if (!getSavedLocation()) requestLocation(false);
-  });
-
-  // ===== ACTIONS =====
-  function setView(next, pushHistory = true) {
-    view = next;
-    if (pushHistory) {
-      if (next.type === "detail") {
-        const hash = `#trip=${encodeURIComponent(next.id)}`;
-        if (location.hash !== hash) {
-          history.pushState(null, "", location.pathname + location.search + hash);
-        }
-      } else if (location.hash) {
-        history.pushState(null, "", location.pathname + location.search);
-      }
-    }
-    render();
-  }
-
-  function openTrip(id) {
-    if (!getVacation(id)) return;
-    setView({ type: "detail", id });
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  function goList(scrollTop) {
-    setView({ type: "list", id: null });
-    if (scrollTop) window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  function scrollToSection(id) {
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
-  async function archiveTrip(id) {
-    const v = getVacation(id);
-    if (!v) return;
-    v.archived = !v.archived;
-    if (v.archived) v.completedAt = new Date().toISOString();
-    else delete v.completedAt;
-    saveState();
-    toast(v.archived ? "Moved to past trips" : "Trip restored");
-    if (v.archived && view.type === "detail" && view.id === id) {
-      setView({ type: "list", id: null });
-      return;
-    }
-    render();
-  }
-
-  async function deleteTrip(id) {
-    const v = getVacation(id);
-    if (!v) return;
-    const ok = await askConfirm({
-      title: "Delete this trip?",
-      message: `This removes ${v.destination} from this browser. It cannot be undone.`,
-      okText: "Delete trip",
-      danger: true,
-    });
-    if (!ok) return;
-    state.vacations = state.vacations.filter((x) => x.id !== id);
-    saveState();
-    toast("Trip deleted");
-    if (view.type === "detail" && view.id === id) {
-      setView({ type: "list", id: null });
-      return;
-    }
-    render();
-  }
-
-  async function copyText(text) {
+    const notes = (notesInput.value || "").trim().slice(0, 600);
+    const editId = ($("#tripId") || {}).value || "";
+    const existing = editId ? getVacation(editId) : null;
+    const originalLabel = saveBtn.textContent;
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving…";
     try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch (err) {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      let ok = false;
-      try {
-        ok = document.execCommand("copy");
-      } catch (e) {
-        ok = false;
+      let tz = selectedPlace.timezone || null;
+      if (!tz) {
+        tz = await resolveTimezone(selectedPlace.lat, selectedPlace.lon);
+        if (tz) selectedPlace.timezone = tz;
       }
-      ta.remove();
-      return ok;
+      if (existing) {
+        existing.destination = selectedPlace.label;
+        existing.lat = Number(selectedPlace.lat);
+        existing.lon = Number(selectedPlace.lon);
+        existing.timezone = tz || existing.timezone || null;
+        existing.date = date;
+        existing.notes = notes;
+        if (date >= localISODate()) {
+          existing.archived = false;
+          existing.completedAt = null;
+        }
+        weatherStates.delete(`hero:${existing.id}`);
+        weatherStates.delete(`detail:${existing.id}`);
+        saveState();
+        closeModal(false);
+        render();
+        toast("Trip updated");
+      } else {
+        const past = date < localISODate();
+        const trip = normalizeVacation({
+          id: uuid(),
+          destination: selectedPlace.label,
+          lat: Number(selectedPlace.lat),
+          lon: Number(selectedPlace.lon),
+          timezone: tz,
+          date,
+          notes,
+          archived: past,
+          createdAt: localISODate(),
+          startAt: new Date().toISOString(),
+          completedAt: past ? new Date().toISOString() : null,
+        });
+        state.vacations.push(trip);
+        saveState();
+        closeModal(false);
+        view = { type: "list", id: null };
+        render();
+        window.scrollTo({ top: 0, behavior: reduceMotion() ? "auto" : "smooth" });
+        toast(past ? `Added ${shortPlace(trip.destination)} to memories` : `Added ${shortPlace(trip.destination)} to the board`);
+      }
+    } catch (err) {
+      showFormError("Couldn't save this trip. Try again.");
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = originalLabel;
     }
+  }
+
+  function quickStart(name) {
+    const c = QUICK_CITIES[name];
+    if (!c) return;
+    openModal(null, {
+      name,
+      label: c.label,
+      lat: c.lat,
+      lon: c.lon,
+      timezone: c.timezone,
+      country: c.country || "",
+      admin: "",
+      cc: c.cc || "",
+      population: 0,
+      source: "quick",
+    });
+    const date = $("#dateInput");
+    if (date) date.value = addDaysISO(30);
+  }
+
+  // ===== TRIP ACTIONS =====
+  function archiveTrip(id) {
+    const v = getVacation(id);
+    if (!v) return;
+    if (v.archived || v.date < localISODate()) {
+      // Restore, or rebook a past trip for a month out
+      if (v.date < localISODate()) {
+        v.date = addDaysISO(30);
+        v.createdAt = localISODate();
+        v.startAt = new Date().toISOString();
+        toast(`Rebooked for ${formatDateCompact(v.date)}`);
+      } else {
+        toast("Trip restored to the board");
+      }
+      v.archived = false;
+      v.completedAt = null;
+    } else {
+      v.archived = true;
+      v.completedAt = new Date().toISOString();
+      toast("Moved to memories");
+    }
+    weatherStates.delete(`hero:${v.id}`);
+    weatherStates.delete(`detail:${v.id}`);
+    saveState();
+    render();
+  }
+
+  function deleteTrip(id) {
+    const v = getVacation(id);
+    if (!v) return;
+    askConfirm({
+      title: "Delete this trip?",
+      message: `"${v.destination}" and its notes will be removed from this browser. This can't be undone.`,
+      okText: "Delete trip",
+    }).then((ok) => {
+      if (!ok) return;
+      state.vacations = state.vacations.filter((x) => x.id !== id);
+      weatherStates.delete(`hero:${id}`);
+      weatherStates.delete(`detail:${id}`);
+      if (view.type === "detail" && view.id === id) view = { type: "list", id: null };
+      saveState();
+      render();
+      toast("Trip deleted");
+    });
   }
 
   async function shareTrip(id) {
     const v = getVacation(id);
     if (!v) return;
     const t = timeRemaining(v);
-    let text;
-    if (isTripPast(v)) {
-      text = `I went to ${shortPlace(v.destination)} on ${formatDateCompact(v.date)}.`;
-    } else if (t.total <= 0) {
-      text = `Today is the day: ${shortPlace(v.destination)}.`;
-    } else if (t.days === 0) {
-      text = `${t.hours} ${t.hours === 1 ? "hour" : "hours"} until ${shortPlace(v.destination)}.`;
-    } else {
-      text = `${t.days} ${t.days === 1 ? "day" : "days"} until ${shortPlace(v.destination)}.`;
-    }
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: "When is my trip", text });
-        return;
-      } catch (err) {
-        if (err && err.name === "AbortError") return;
-      }
-    }
-    const ok = await copyText(text);
-    toast(ok ? "Countdown copied to clipboard" : "Could not copy the countdown");
-  }
-
-  function exportTrips() {
-    const blob = new Blob([JSON.stringify(state, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `when-is-my-trip-${localISODate()}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast("Backup downloaded");
-  }
-
-  function isValidImport(data) {
-    return Boolean(
-      data &&
-        Array.isArray(data.vacations) &&
-        data.vacations.every(
-          (v) =>
-            v &&
-            typeof v.destination === "string" &&
-            v.destination.trim() &&
-            typeof v.date === "string" &&
-            v.date &&
-            Number.isFinite(Number(v.lat)) &&
-            Number.isFinite(Number(v.lon)),
-        ),
-    );
-  }
-
-  async function handleImportFile(file) {
-    if (!file) return;
+    const parts = [];
+    if (t.days > 0) parts.push(`${t.days} ${t.days === 1 ? "day" : "days"}`);
+    if (t.hours > 0 || t.days === 0) parts.push(`${t.hours} ${t.hours === 1 ? "hour" : "hours"}`);
+    parts.push(`${t.minutes} ${t.minutes === 1 ? "minute" : "minutes"}`);
+    const text = isTripPast(v)
+      ? `${v.destination} — trip complete. Countdown to ${formatDateLong(v.date)}.`
+      : `${v.destination} is ${parts.join(", ")} away — counting down to midnight on ${formatDateLong(v.date)}${v.timezone ? ` (${timeZoneLabel(v.timezone)})` : ""}.`;
+    const url = location.href.split("#")[0];
     try {
-      const text = await file.text();
-      const data = JSON.parse(text);
-      if (!isValidImport(data)) {
-        toast("That backup file is not valid");
+      if (navigator.share) {
+        await navigator.share({ title: `Trip to ${shortPlace(v.destination)}`, text, url });
         return;
       }
-      const ok = await askConfirm({
-        title: "Replace your trips?",
-        message:
-          "Importing this backup replaces the trips saved in this browser.",
-        okText: "Import backup",
-        danger: false,
-      });
-      if (!ok) return;
-      const settings = data.settings || {};
-      let currentLocation = null;
-      if (
-        settings.currentLocation &&
-        Number.isFinite(Number(settings.currentLocation.lat)) &&
-        Number.isFinite(Number(settings.currentLocation.lon))
-      ) {
-        currentLocation = {
-          lat: Number(settings.currentLocation.lat),
-          lon: Number(settings.currentLocation.lon),
-          district: settings.currentLocation.district
-            ? String(settings.currentLocation.district)
-            : "",
-          fetchedAt:
-            settings.currentLocation.fetchedAt || new Date().toISOString(),
-        };
-      }
-      state = {
-        vacations: data.vacations.map(normalizeVacation),
-        settings: {
-          theme:
-            settings.theme === "light" || settings.theme === "dark"
-              ? settings.theme
-              : state.settings.theme,
-          distanceUnit: settings.distanceUnit === "mi" ? "mi" : "km",
-          currentLocation,
-        },
-      };
-      homeData = null;
-      homeWeatherError = "";
-      userLocation = currentLocation
-        ? { lat: currentLocation.lat, lon: currentLocation.lon }
-        : null;
-      userPlace = currentLocation ? currentLocation.district : "";
-      saveState();
-      if (view.type === "detail" && !getVacation(view.id)) {
-        view = { type: "list", id: null };
-        if (location.hash) {
-          history.pushState(null, "", location.pathname + location.search);
-        }
-      }
-      render();
-      toast("Backup imported");
     } catch (err) {
-      toast("Could not read that backup file");
+      if (err && err.name === "AbortError") return;
     }
-  }
-
-  // ===== EVENT LISTENERS =====
-  document.addEventListener("click", (e) => {
-    const actionEl = e.target.closest("[data-action]");
-    if (actionEl) {
-      const action = actionEl.dataset.action;
-      const id = actionEl.dataset.id;
-      switch (action) {
-        case "add-trip":
-          e.preventDefault();
-          openModal();
-          break;
-        case "close-modal":
-          e.preventDefault();
-          closeModal();
-          break;
-        case "toggle-theme":
-          e.preventDefault();
-          toggleTheme();
-          break;
-        case "toggle-unit":
-          e.preventDefault();
-          state.settings.distanceUnit =
-            state.settings.distanceUnit === "km" ? "mi" : "km";
-          applyUnit();
-          saveState();
-          refreshDistances();
-          break;
-        case "refresh-location":
-          e.preventDefault();
-          requestLocation(true).then((loc) => {
-            if (loc) toast("Location updated");
-            else toast(locError || "Location unavailable");
-          });
-          break;
-        case "export":
-          e.preventDefault();
-          exportTrips();
-          break;
-        case "import":
-          e.preventDefault();
-          importFileInput.click();
-          break;
-        case "go-home":
-          e.preventDefault();
-          goList(true);
-          break;
-        case "nav-trips":
-          e.preventDefault();
-          goList(false);
-          setTimeout(() => scrollToSection("trips"), 0);
-          break;
-        case "nav-memories":
-          e.preventDefault();
-          goList(false);
-          setTimeout(() => {
-            const sec = $("#memories");
-            scrollToSection(sec && !sec.hidden ? "memories" : "trips");
-          }, 0);
-          break;
-        case "nav-plan":
-          e.preventDefault();
-          goList(false);
-          setTimeout(() => scrollToSection("plan"), 0);
-          break;
-        case "open-trip":
-          e.preventDefault();
-          openTrip(id);
-          break;
-        case "edit-trip": {
-          e.preventDefault();
-          const v = getVacation(id);
-          if (v) openModal(v);
-          break;
-        }
-        case "share-trip":
-          e.preventDefault();
-          shareTrip(id);
-          break;
-        case "archive-trip":
-          e.preventDefault();
-          archiveTrip(id);
-          break;
-        case "delete-trip":
-          e.preventDefault();
-          deleteTrip(id);
-          break;
-        case "quick-dest":
-          e.preventDefault();
-          quickStart(actionEl.dataset.city);
-          break;
-        case "retry-hero-weather": {
-          e.preventDefault();
-          const v = getActiveTrip();
-          if (v) {
-            const el = $("#heroPostcard");
-            if (el) el.innerHTML = renderPostcardLoading(v);
-            hydrateHeroWeather(v);
-          }
-          break;
-        }
-        case "retry-detail-weather": {
-          e.preventDefault();
-          const v = getVacation(id) || getActiveTrip();
-          if (v) hydrateDetailWeather(v);
-          break;
-        }
-      }
-      return;
-    }
-    const card = e.target.closest("[data-trip-card]");
-    if (card && !e.target.closest("button") && !e.target.closest("a")) {
-      openTrip(card.dataset.tripCard);
-    }
-  });
-
-  tripModal.addEventListener("click", (e) => {
-    if (e.target === tripModal) closeModal();
-  });
-  confirmModal.addEventListener("click", (e) => {
-    if (e.target === confirmModal) closeConfirm(false);
-  });
-  $("#confirmOk").addEventListener("click", () => closeConfirm(true));
-  $("#confirmCancel").addEventListener("click", () => closeConfirm(false));
-
-  importFileInput.addEventListener("change", (e) => {
-    const file = e.target.files && e.target.files[0];
-    handleImportFile(file);
-    e.target.value = "";
-  });
-
-  document.addEventListener("keydown", (e) => {
-    const openModals = $$(".modal-backdrop").filter((m) => !m.hidden);
-    if (!openModals.length) return;
-    const top = openModals[openModals.length - 1];
-    if (e.key === "Escape") {
-      e.preventDefault();
-      if (top.id === "confirmModal") closeConfirm(false);
-      else if (top.id === "tripModal") closeModal();
-      return;
-    }
-    if (e.key === "Tab") {
-      const focusables = $$(
-        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
-        top,
-      ).filter((el) => el.offsetParent !== null);
-      if (!focusables.length) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (!top.contains(document.activeElement)) {
-        e.preventDefault();
-        first.focus();
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        toast("Countdown copied to clipboard");
         return;
       }
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
+    } catch (err) {
+      /* fall through */
     }
-  });
-
-  function syncFromHash() {
-    const m = location.hash.match(/^#trip=(.+)$/);
-    if (m) {
-      const id = decodeURIComponent(m[1]);
-      if (getVacation(id)) {
-        view = { type: "detail", id };
-        return;
-      }
-    }
-    view = { type: "list", id: null };
+    toast("Sharing isn't available in this browser");
   }
 
-  window.addEventListener("popstate", () => {
-    syncFromHash();
+  function openTrip(id) {
+    const v = getVacation(id);
+    if (!v) return;
+    view = { type: "detail", id };
     render();
-  });
-
-  if (window.matchMedia) {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onThemeChange = () => {
-      if (!state.settings.theme) applyTheme();
-    };
-    if (mq.addEventListener) mq.addEventListener("change", onThemeChange);
-    else if (mq.addListener) mq.addListener(onThemeChange);
+    window.scrollTo({ top: 0, behavior: reduceMotion() ? "auto" : "smooth" });
   }
 
-  // ===== START =====
-  migrateState();
-  const savedLocation = getSavedLocation();
-  if (savedLocation) {
-    userLocation = { lat: savedLocation.lat, lon: savedLocation.lon };
-    userPlace = savedLocation.district || "";
+  function goList(scrollTop = false) {
+    view = { type: "list", id: null };
+    render();
+    if (scrollTop) window.scrollTo({ top: 0, behavior: reduceMotion() ? "auto" : "smooth" });
   }
-  syncFromHash();
-  render();
+
+  function scrollToSection(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" });
+  }
+
+  // ===== SHEETS =====
+  function settingsSheetHtml() {
+    const theme = state.settings.theme;
+    const unit = state.settings.distanceUnit;
+    const loc = getSavedLocation();
+    return `<div class="sheet-group">
+        <div class="sheet-group-title">Appearance</div>
+        <p class="sheet-group-desc">Follow your device, or lock the page to light or dark.</p>
+        <div class="segmented" role="group" aria-label="Appearance">
+          <button class="seg-btn" type="button" data-action="set-theme" data-theme-choice="system" aria-pressed="${theme === null}">${icon("i-monitor")}<span>System</span></button>
+          <button class="seg-btn" type="button" data-action="set-theme" data-theme-choice="light" aria-pressed="${theme === "light"}">${icon("i-sun")}<span>Light</span></button>
+          <button class="seg-btn" type="button" data-action="set-theme" data-theme-choice="dark" aria-pressed="${theme === "dark"}">${icon("i-moon")}<span>Dark</span></button>
+        </div>
+      </div>
+      <div class="sheet-group">
+        <div class="sheet-group-title">Distance</div>
+        <div class="segmented" role="group" aria-label="Distance unit">
+          <button class="seg-btn" type="button" data-action="set-unit" data-unit-choice="km" aria-pressed="${unit === "km"}">Kilometres</button>
+          <button class="seg-btn" type="button" data-action="set-unit" data-unit-choice="mi" aria-pressed="${unit === "mi"}">Miles</button>
+        </div>
+      </div>
+      <div class="sheet-group">
+        <div class="sheet-group-title">Home base</div>
+        <p class="sheet-group-desc">${loc ? `Saved as ${escapeHtml(loc.district || "your location")}. Used for trip distances and home weather.` : "Not set yet. Share your location once to measure distances and see weather at home."}</p>
+        ${loc ? `<div class="sheet-row"><div><div class="sheet-row-label">${escapeHtml(loc.district || "Current location")}</div><div class="sheet-row-sub">${Number(loc.lat).toFixed(3)}, ${Number(loc.lon).toFixed(3)}</div></div></div>` : ""}
+        <div class="sheet-actions">
+          <button class="btn btn-accent" type="button" data-action="refresh-location">${icon("i-pin")}<span>${locationBusy ? "Finding location…" : loc ? "Update location" : "Use my location"}</span></button>
+          ${loc ? `<button class="btn btn-danger-ghost" type="button" data-action="forget-location">${icon("i-trash")}<span>Forget</span></button>` : ""}
+        </div>
+      </div>
+      <div class="sheet-group">
+        <div class="sheet-group-title">Your data</div>
+        <p class="sheet-group-desc">Trips and settings live in this browser's local storage. Export a backup before clearing site data.</p>
+        <div class="sheet-actions">
+          <button class="btn btn-ghost" type="button" data-action="export">${icon("i-download")}<span>Export trips</span></button>
+          <button class="btn btn-ghost" type="button" data-action="import">${icon("i-upload")}<span>Import backup</span></button>
+        </div>
+      </div>`;
+  }
+
+  function helpSheetHtml() {
+    return `<div class="sheet-group">
+        <p class="sheet-group-desc">Everything here is built around one question: how long until I'm there?</p>
+        <div class="faq-item"><div class="faq-q">${icon("i-clock")}<span>The countdown</span></div><div class="faq-a">Each trip counts down to midnight on its start date in the destination's timezone, so the last morning feels the same whether you fly east or west.</div></div>
+        <div class="faq-item"><div class="faq-q">${icon("i-route")}<span>The progress bar</span></div><div class="faq-a">It fills from the moment you save the trip to departure day. While the countdown is still running it never reads 100% — that flips to Departure day when the clock hits zero.</div></div>
+        <div class="faq-item"><div class="faq-q">${icon("i-globe")}<span>Weather postcard</span></div><div class="faq-a">Open-Meteo supplies live conditions at the destination and a 16-day forecast. If your trip is further out, the card shows the next few days there and tells you when the trip-day forecast opens.</div></div>
+        <div class="faq-item"><div class="faq-q">${icon("i-search")}<span>Place search</span></div><div class="faq-a">Results merge Open-Meteo geocoding with Photon by Komoot, scored by accent-insensitive name match and population, with duplicates merged so you get the city you meant first.</div></div>
+        <div class="faq-item"><div class="faq-q">${icon("i-pin")}<span>Home base</span></div><div class="faq-a">Share your location once using browser geolocation. Distances are measured as the crow flies, and you can forget the location anytime in Settings.</div></div>
+        <div class="faq-item"><div class="faq-q">${icon("i-check")}<span>Memories</span></div><div class="faq-a">Trips move to Memories once their date passes or you mark them done. Restore brings them back; past trips get rebooked a month out.</div></div>
+        <div class="faq-item"><div class="faq-q">${icon("i-keyboard")}<span>Keyboard</span></div><div class="faq-a">Press <kbd>Esc</kbd> to close dialogs and search results. In destination search, <kbd>↑</kbd> <kbd>↓</kbd> move through results and <kbd>Enter</kbd> picks one.</div></div>
+      </div>`;
+  }
+
+  function privacySheetHtml() {
+    return `<div class="sheet-group">
+        <div class="sheet-group-title">How your data is handled</div>
+        <div class="data-list">
+          <div class="data-row">${icon("i-shield")}<div><strong>Local-first.</strong> Trips, settings and home base live only in this browser's <code>localStorage</code>. There is no account, server, analytics or advertising.</div></div>
+          <div class="data-row">${icon("i-globe")}<div><strong>Network calls.</strong> Place search queries <code>geocoding-api.open-meteo.com</code> and <code>photon.komoot.io</code>. Weather uses <code>api.open-meteo.com</code>. Reverse geocoding uses <code>api.bigdatacloud.net</code>. Those services receive only the search text or coordinates needed to answer.</div></div>
+          <div class="data-row">${icon("i-pin")}<div><strong>Location.</strong> Your browser asks permission before sharing coordinates. They are used to measure distances and load home weather, and you can forget them anytime in Settings.</div></div>
+          <div class="data-row">${icon("i-download")}<div><strong>Backups.</strong> Export downloads a JSON file. Import reads it locally and rejects malformed files.</div></div>
+        </div>
+      </div>
+      <div class="sheet-group">
+        <div class="sheet-group-title">Clear things out</div>
+        <p class="sheet-group-desc">Clearing site data in your browser removes trips, settings and your home base completely.</p>
+        <div class="sheet-actions"><button class="btn btn-ghost" type="button" data-action="open-sheet" data-sheet="settings">${icon("i-settings")}<span>Open settings</span></button></div>
+      </div>`;
+  }
+
+  function renderSheet() {
+    const title = $("#sheetTitle");
+    const eyebrow = $("#sheetEyebrow");
+    const body = $("#sheetBody");
+    if (!body) return;
+    if (sheetKind === "help") {
+      if (title) title.textContent = "How it works";
+      if (eyebrow) eyebrow.textContent = "Field guide";
+      body.innerHTML = helpSheetHtml();
+    } else if (sheetKind === "privacy") {
+      if (title) title.textContent = "Privacy & data";
+      if (eyebrow) eyebrow.textContent = "Nothing to sign";
+      body.innerHTML = privacySheetHtml();
+    } else {
+      if (title) title.textContent = "Settings";
+      if (eyebrow) eyebrow.textContent = "Travel desk";
+      body.innerHTML = settingsSheetHtml();
+    }
+  }
+
+  function openSheet(kind) {
+    const modal = $("#sheetModal");
+    if (!modal) return;
+    sheetKind = kind || "settings";
+    sheetLastFocus = document.activeElement;
+    renderSheet();
+    modal.hidden = false;
+    lockScroll();
+    requestAnimationFrame(() => {
+      const close = $(".sheet-head .icon-btn", modal);
+      if (close) close.focus();
+    });
+  }
+
+  function closeSheet() {
+    const modal = $("#sheetModal");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    sheetKind = null;
+    unlockScrollIfNeeded();
+    if (sheetLastFocus && document.contains(sheetLastFocus) && typeof sheetLastFocus.focus === "function") {
+      sheetLastFocus.focus();
+    }
+    sheetLastFocus = null;
+  }
+
+  function refreshSheetIfOpen(reason) {
+    const modal = $("#sheetModal");
+    if (!modal || modal.hidden) return;
+    const active = document.activeElement;
+    let sel = null;
+    if (active && active.dataset) {
+      if (active.dataset.action === "set-theme" && active.dataset.themeChoice) {
+        sel = `[data-action="set-theme"][data-theme-choice="${active.dataset.themeChoice}"]`;
+      } else if (active.dataset.action === "set-unit" && active.dataset.unitChoice) {
+        sel = `[data-action="set-unit"][data-unit-choice="${active.dataset.unitChoice}"]`;
+      } else if (active.dataset.action === "refresh-location") {
+        sel = `[data-action="refresh-location"]`;
+      }
+    }
+    renderSheet();
+    if (sel) {
+      const el = $(sel, $("#sheetBody"));
+      if (el) el.focus();
+    }
+  }
+
+  // ===== ACTION ROUTER =====
+  function handleAction(action, el) {
+    const id = (el && el.dataset && el.dataset.id) || "";
+    switch (action) {
+      case "go-home":
+        goList(true);
+        break;
+      case "nav-trips":
+        if (view.type !== "list") goList(false);
+        requestAnimationFrame(() => scrollToSection("trips"));
+        break;
+      case "nav-memories":
+        if (view.type !== "list") goList(false);
+        requestAnimationFrame(() => scrollToSection(getPast().length ? "memories" : "trips"));
+        break;
+      case "nav-plan":
+        scrollToSection("plan");
+        break;
+      case "add-trip":
+        openModal(null);
+        break;
+      case "toggle-theme":
+        toggleTheme();
+        break;
+      case "toggle-unit":
+        state.settings.distanceUnit = state.settings.distanceUnit === "km" ? "mi" : "km";
+        saveState();
+        applyUnit();
+        refreshDistances();
+        refreshSheetIfOpen("set-unit");
+        break;
+      case "set-theme":
+        setTheme(el.dataset.themeChoice === "light" || el.dataset.themeChoice === "dark" ? el.dataset.themeChoice : null);
+        break;
+      case "set-unit":
+        state.settings.distanceUnit = el.dataset.unitChoice === "mi" ? "mi" : "km";
+        saveState();
+        applyUnit();
+        refreshDistances();
+        refreshSheetIfOpen("set-unit");
+        break;
+      case "open-trip":
+        closeSuggestions();
+        openTrip(id);
+        break;
+      case "edit-trip":
+        openModal(getVacation(id));
+        break;
+      case "archive-trip":
+        archiveTrip(id);
+        break;
+      case "delete-trip":
+        deleteTrip(id);
+        break;
+      case "share-trip":
+        shareTrip(id);
+        break;
+      case "dock-home":
+        if (view.type !== "list") goList(false);
+        window.scrollTo({ top: 0, behavior: reduceMotion() ? "auto" : "smooth" });
+        break;
+      case "dock-next": {
+        const upcoming = getUpcoming();
+        if (!upcoming.length) {
+          openModal(null);
+          break;
+        }
+        if (view.type !== "list") goList(false);
+        requestAnimationFrame(() => scrollToSection("trips"));
+        break;
+      }
+      case "refresh-location":
+        requestLocation();
+        break;
+      case "forget-location":
+        forgetLocation();
+        break;
+      case "quick-dest":
+        quickStart(el.dataset.city || "");
+        break;
+      case "quick-date": {
+        const dateInput = $("#dateInput");
+        if (dateInput) {
+          dateInput.value = addDaysISO(el.dataset.days || 30);
+          dateInput.removeAttribute("aria-invalid");
+          clearFormError();
+        }
+        break;
+      }
+      case "close-modal":
+        closeModal();
+        break;
+      case "close-sheet":
+        closeSheet();
+        break;
+      case "open-sheet":
+        openSheet(el.dataset.sheet || "settings");
+        break;
+      case "export":
+        exportTrips();
+        break;
+      case "import": {
+        const file = $("#importFile");
+        if (file) file.click();
+        break;
+      }
+      case "retry-hero-weather": {
+        const v = getActiveTrip();
+        if (v) {
+          weatherStates.delete(`hero:${v.id}`);
+          renderHero();
+        }
+        break;
+      }
+      case "retry-detail-weather": {
+        const v = getVacation(id) || getActiveTrip();
+        if (v) {
+          weatherStates.delete(`detail:${v.id}`);
+          renderDetailsBody();
+        }
+        break;
+      }
+      case "retry-home-weather": {
+        const loc = getSavedLocation();
+        if (loc) {
+          weatherStates.delete(homeKey(loc));
+          renderHomePanel();
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  // ===== QUICK CITIES =====
+  const QUICK_CITIES = {
+    Paris: { label: "Paris, France", lat: 48.8566, lon: 2.3522, timezone: "Europe/Paris", country: "France", cc: "FR" },
+    Tokyo: { label: "Tokyo, Japan", lat: 35.6762, lon: 139.6503, timezone: "Asia/Tokyo", country: "Japan", cc: "JP" },
+    Lisbon: { label: "Lisbon, Portugal", lat: 38.7223, lon: -9.1393, timezone: "Europe/Lisbon", country: "Portugal", cc: "PT" },
+    Bali: { label: "Bali, Indonesia", lat: -8.4095, lon: 115.1889, timezone: "Asia/Makassar", country: "Indonesia", cc: "ID" },
+    "New York": { label: "New York, United States", lat: 40.7128, lon: -74.006, timezone: "America/New_York", country: "United States", cc: "US" },
+  };
+
+  // ===== EVENTS =====
+  function bindEvents() {
+    document.addEventListener("click", (e) => {
+      const target = e.target;
+      if (!target || !target.closest) return;
+      const actionEl = target.closest("[data-action]");
+      if (actionEl) {
+        e.preventDefault();
+        handleAction(actionEl.dataset.action, actionEl);
+        return;
+      }
+      const card = target.closest("[data-trip-card]");
+      if (card && !target.closest("button, a, input, textarea, select")) {
+        openTrip(card.dataset.tripId);
+      }
+    });
+
+    document.addEventListener("pointerdown", (e) => {
+      const box = $("#suggestions");
+      if (box && !box.hidden && e.target && e.target.closest && !e.target.closest(".combo")) {
+        closeSuggestions();
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      const confirmOpen = !$("#confirmModal").hidden;
+      const sheetOpen = !$("#sheetModal").hidden;
+      const tripOpen = !$("#tripModal").hidden;
+      if (!confirmOpen && !sheetOpen && !tripOpen) {
+        const card = e.target && e.target.closest ? e.target.closest("[data-trip-card]") : null;
+        if (card && e.target === card && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          openTrip(card.dataset.tripId);
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (confirmOpen) closeConfirm(false);
+        else if (sheetOpen) closeSheet();
+        else if (tripOpen) closeModal();
+        return;
+      }
+      if (e.key === "Tab") {
+        const overlay = confirmOpen ? $("#confirmModal") : sheetOpen ? $("#sheetModal") : $("#tripModal");
+        if (!overlay) return;
+        const focusables = $$(
+          "a[href], button:not([disabled]), input:not([disabled]):not([type='hidden']), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])",
+          overlay,
+        ).filter((node) => node.offsetParent !== null && !node.closest("[hidden]"));
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey) {
+          if (active === first || !overlay.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !overlay.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    });
+
+    const form = $("#tripForm");
+    if (form) form.addEventListener("submit", handleTripSubmit);
+
+    const destInput = $("#destInput");
+    if (destInput) {
+      destInput.addEventListener("input", onDestInput);
+      destInput.addEventListener("keydown", onDestKeydown);
+      destInput.addEventListener("blur", () => {
+        setTimeout(() => {
+          const box = $("#suggestions");
+          if (!box || box.hidden) return;
+          const active = document.activeElement;
+          if (active && (box.contains(active) || active === destInput)) return;
+          closeSuggestions();
+        }, 140);
+      });
+    }
+
+    const dateInput = $("#dateInput");
+    if (dateInput) {
+      dateInput.addEventListener("change", () => {
+        dateInput.removeAttribute("aria-invalid");
+        clearFormError();
+      });
+    }
+
+    const suggestionsBox = $("#suggestions");
+    if (suggestionsBox) {
+      suggestionsBox.addEventListener("mousedown", (e) => e.preventDefault());
+      suggestionsBox.addEventListener("click", (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest("[data-suggestion-index]") : null;
+        if (!btn) return;
+        e.preventDefault();
+        chooseSuggestion(Number(btn.dataset.suggestionIndex));
+      });
+    }
+
+    const confirmOk = $("#confirmOk");
+    const confirmCancel = $("#confirmCancel");
+    if (confirmOk) confirmOk.addEventListener("click", () => closeConfirm(true));
+    if (confirmCancel) confirmCancel.addEventListener("click", () => closeConfirm(false));
+
+    const confirmModal = $("#confirmModal");
+    if (confirmModal) {
+      confirmModal.addEventListener("click", (e) => {
+        if (e.target === confirmModal) closeConfirm(false);
+      });
+    }
+    const tripModal = $("#tripModal");
+    if (tripModal) {
+      tripModal.addEventListener("click", (e) => {
+        if (e.target === tripModal) closeModal();
+      });
+    }
+    const sheetModal = $("#sheetModal");
+    if (sheetModal) {
+      sheetModal.addEventListener("click", (e) => {
+        if (e.target === sheetModal) closeSheet();
+      });
+    }
+
+    const importFile = $("#importFile");
+    if (importFile) importFile.addEventListener("change", handleImportFile);
+
+    if (window.matchMedia) {
+      const mq = window.matchMedia("(prefers-color-scheme: dark)");
+      const onSchemeChange = () => {
+        if (state.settings.theme === null || state.settings.theme === undefined) applyTheme();
+      };
+      if (typeof mq.addEventListener === "function") mq.addEventListener("change", onSchemeChange);
+      else if (typeof mq.addListener === "function") mq.addListener(onSchemeChange);
+    }
+  }
+
+  function init() {
+    migrateState();
+    applyTheme();
+    applyUnit();
+    render();
+    startTicker();
+    bindEvents();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
 })();
