@@ -180,6 +180,12 @@
   let sheetKind = null;
   let sheetLastFocus = null;
   let boardTab = "upcoming";
+  let deckSlide = "main";
+  const DECK_SLIDES = [
+    { key: "main", label: "Countdown", short: "Countdown" },
+    { key: "weather", label: "Weather", short: "Weather" },
+    { key: "board", label: "Trips", short: "Trips" },
+  ];
   let weatherCache = new Map();
   let timezoneCache = new Map();
   let routePathLength = null;
@@ -911,14 +917,14 @@
   function weatherCardHtml(v) {
     const st = weatherStates.get(`hero:${v.id}`);
     if (!st || st.status === "loading") {
-      return `<div class="weather-card">${postcardHead(v, "Destination weather")}<div class="weather-loading"><span class="spinner"></span><span>Fetching weather for ${escapeHtml(shortPlace(v.destination))}…</span></div></div>`;
+      return `<div class="weather-card"><div class="weather-top">${postcardHead(v, "Destination weather")}<div class="weather-loading"><span class="spinner"></span><span>Fetching weather for ${escapeHtml(shortPlace(v.destination))}…</span></div></div></div>`;
     }
     if (st.status === "error") {
-      return `<div class="weather-card">${postcardHead(v, "Destination weather")}<div class="weather-empty">${icon("i-cloud")}<span>Weather is taking a nap. Try again in a moment.</span><button class="btn btn-ghost" type="button" data-action="retry-hero-weather">${icon("i-refresh")}<span>Try again</span></button></div></div>`;
+      return `<div class="weather-card"><div class="weather-top">${postcardHead(v, "Destination weather")}<div class="weather-empty">${icon("i-cloud")}<span>Weather is taking a nap. Try again in a moment.</span><button class="btn btn-ghost" type="button" data-action="retry-hero-weather">${icon("i-refresh")}<span>Try again</span></button></div></div></div>`;
     }
     const { current, daily } = st.data;
     if (!current || !daily || !Array.isArray(daily.time)) {
-      return `<div class="weather-card">${postcardHead(v, "Destination weather")}<div class="weather-empty">${icon("i-cloud")}<span>No weather data for this spot yet.</span></div></div>`;
+      return `<div class="weather-card"><div class="weather-top">${postcardHead(v, "Destination weather")}<div class="weather-empty">${icon("i-cloud")}<span>No weather data for this spot yet.</span></div></div></div>`;
     }
     const nowInfo = weatherInfo(current.weather_code, current.is_day !== 0);
     const idx = daily.time.indexOf(v.date);
@@ -960,26 +966,30 @@
       .join("");
     const updated = new Date(st.time || Date.now()).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
     return `<div class="weather-card">
-      ${postcardHead(v, "Destination weather")}
-      <div class="weather-now">
-        <span class="weather-icon">${icon(nowInfo.icon)}</span>
-        <div>
-          <div class="weather-temp">${Math.round(current.temperature_2m)}<sup>°C</sup></div>
-          <div class="weather-desc">${escapeHtml(nowInfo.label)}</div>
-          <div class="weather-sub">
-            <span>Feels ${Math.round(current.apparent_temperature)}°</span>
-            <span>${icon("i-wind")}${Math.round(current.wind_speed_10m)} km/h</span>
-            <span>${icon("i-droplet")}${Math.round(current.relative_humidity_2m)}%</span>
+      <div class="weather-top">
+        ${postcardHead(v, "Destination weather")}
+        <div class="weather-now">
+          <span class="weather-icon">${icon(nowInfo.icon)}</span>
+          <div>
+            <div class="weather-temp">${Math.round(current.temperature_2m)}<sup>°C</sup></div>
+            <div class="weather-desc">${escapeHtml(nowInfo.label)}</div>
+            <div class="weather-sub">
+              <span>Feels ${Math.round(current.apparent_temperature)}°</span>
+              <span>${icon("i-wind")}${Math.round(current.wind_speed_10m)} km/h</span>
+              <span>${icon("i-droplet")}${Math.round(current.relative_humidity_2m)}%</span>
+            </div>
           </div>
         </div>
       </div>
-      <div class="postcard-divider">Forecast</div>
-      ${tripBlock}
-      <div class="forecast">
-        <div class="forecast-label"><span>${escapeHtml(win.label)}</span><span>${escapeHtml(win.note)}</span></div>
-        <div class="forecast-strip">${strip}</div>
+      <div class="weather-rest">
+        <div class="postcard-divider">Forecast</div>
+        ${tripBlock}
+        <div class="forecast">
+          <div class="forecast-label"><span>${escapeHtml(win.label)}</span><span>${escapeHtml(win.note)}</span></div>
+          <div class="forecast-strip">${strip}</div>
+        </div>
+        <div class="postcard-foot"><span>Live · Open-Meteo</span><span>Updated ${escapeHtml(updated)}</span></div>
       </div>
-      <div class="postcard-foot"><span>Live · Open-Meteo</span><span>Updated ${escapeHtml(updated)}</span></div>
     </div>`;
   }
 
@@ -1013,6 +1023,50 @@
         <div class="home-weather-card" id="homeWeather" aria-live="polite"></div>
       </div>
     </section>`;
+  }
+
+  function deckBarHtml() {
+    const n = DECK_SLIDES.length;
+    const idx = Math.max(0, DECK_SLIDES.findIndex((s) => s.key === deckSlide));
+    const prev = idx > 0 ? DECK_SLIDES[idx - 1] : null;
+    const next = idx < n - 1 ? DECK_SLIDES[idx + 1] : null;
+    const cur = DECK_SLIDES[idx];
+    return `<div class="deck-bar">
+      <div class="deck-status">
+        <span class="deck-count">${pad(idx + 1)} / ${pad(n)}</span>
+        <span class="deck-name">${cur.label}</span>
+      </div>
+      <div class="deck-dots" role="group" aria-label="Slides">
+        ${DECK_SLIDES.map(
+          (s) =>
+            `<button class="deck-dot${s.key === cur.key ? " is-active" : ""}" type="button" data-action="deck-go" data-slide="${s.key}" aria-label="Show ${s.label}"${s.key === cur.key ? ' aria-current="true"' : ""}></button>`,
+        ).join("")}
+      </div>
+      <div class="deck-controls">
+        ${prev ? `<button class="btn btn-on-sky deck-btn deck-prev" type="button" data-action="deck-prev" aria-label="Previous slide: ${prev.label}">${icon("i-arrow-left")}<span>${prev.short}</span></button>` : ""}
+        ${next ? `<button class="btn btn-hero deck-btn deck-next" type="button" data-action="deck-next" aria-label="Next slide: ${next.label}"><span>${next.short}</span>${icon("i-arrow-right")}</button>` : ""}
+      </div>
+    </div>`;
+  }
+
+  function setDeckSlide(key, focusSelector) {
+    if (!DECK_SLIDES.some((s) => s.key === key)) return;
+    deckSlide = key;
+    const deck = $(".workspace-deck");
+    if (!deck) return;
+    $$(".deck-slide", deck).forEach((slide) => {
+      const on = slide.dataset.slide === key;
+      slide.hidden = !on;
+      slide.classList.toggle("is-active", on);
+    });
+    const bar = $(".deck-bar", deck);
+    if (bar) {
+      bar.outerHTML = deckBarHtml();
+      if (focusSelector) {
+        const target = $(".deck-bar " + focusSelector);
+        if (target) target.focus();
+      }
+    }
   }
 
   function setBoardTab(tab, focusTab = false) {
@@ -1060,10 +1114,35 @@
       : `<button class="btn btn-hero" type="button" data-action="open-trip" data-id="${v.id}">${icon("i-arrow-right")}<span>Open trip</span></button>
          <button class="btn btn-on-sky" type="button" data-action="edit-trip" data-id="${v.id}">${icon("i-edit")}<span>Edit</span></button>
          <button class="icon-btn share-mobile" type="button" data-action="share-trip" data-id="${v.id}" aria-label="Share countdown">${icon("i-share")}</button>`;
-    const side = detailMode
-      ? `<aside class="ws-side ws-side-detail" aria-label="Trip details"><div id="detailsView" class="detail-host"></div></aside>`
-      : `<section class="ws-weather" aria-label="Destination weather">${weatherCardHtml(v)}</section>
-        <section class="ws-board" aria-label="Trips">${boardPanelHtml()}</section>`;
+    const ticket = ticketHtml(v, t);
+    const journey = `<div class="journey">${progressBlockHtml(v, percent, { showScale: true })}</div>`;
+    const notes = v.notes ? `<p class="hero-notes">${escapeHtml(v.notes)}</p>` : "";
+    const slideHidden = (key) => (deckSlide === key ? "" : " hidden");
+    const workspaceBody = detailMode
+      ? `<div class="ws-main">
+          ${ticket}
+          ${journey}
+          ${notes}
+          <div class="hero-actions">${actions}</div>
+        </div>
+        <aside class="ws-side ws-side-detail" aria-label="Trip details"><div id="detailsView" class="detail-host"></div></aside>`
+      : `<section class="deck-slide slide-main${deckSlide === "main" ? " is-active" : ""}" data-slide="main" aria-label="Countdown"${slideHidden("main")}>
+          ${ticket}
+          <div class="slide-main-foot">
+            ${journey}
+            <div class="slide-main-side">
+              ${notes}
+              <div class="hero-actions">${actions}</div>
+            </div>
+          </div>
+        </section>
+        <section class="deck-slide slide-weather${deckSlide === "weather" ? " is-active" : ""}" data-slide="weather" aria-label="Destination weather"${slideHidden("weather")}>
+          ${weatherCardHtml(v)}
+        </section>
+        <section class="deck-slide slide-board${deckSlide === "board" ? " is-active" : ""}" data-slide="board" aria-label="Trips"${slideHidden("board")}>
+          ${boardPanelHtml()}
+        </section>
+        ${deckBarHtml()}`;
     return `<div class="hero-head">
         <span class="hero-kicker">${kicker}</span>
         <h1 class="hero-title" id="heroTitle">${title}</h1>
@@ -1075,14 +1154,8 @@
           ${km != null ? `<span class="hero-meta-sep"></span><span class="hero-meta-item">${icon("i-route")}<strong data-km="${km}">${formatDistance(km)}</strong> from home</span>` : ""}
         </div>
       </div>
-      <div class="workspace${detailMode ? " workspace-detail" : ""}">
-        <div class="ws-main">
-          ${ticketHtml(v, t)}
-          <div class="journey">${progressBlockHtml(v, percent, { showScale: true })}</div>
-          ${v.notes ? `<p class="hero-notes">${escapeHtml(v.notes)}</p>` : ""}
-          <div class="hero-actions">${actions}</div>
-        </div>
-        ${side}
+      <div class="workspace ${detailMode ? "workspace-detail" : "workspace-deck"}">
+        ${workspaceBody}
       </div>`;
   }
 
@@ -2464,13 +2537,15 @@
       case "nav-trips":
       case "nav-memories":
       case "nav-home": {
-        const tab = action.slice(4);
+        const tab = action === "nav-trips" ? "upcoming" : action === "nav-memories" ? "memories" : "home";
+        deckSlide = "board";
         if (view.type !== "list") {
           view = { type: "list", id: null };
           boardTab = tab;
           render();
         } else {
           setBoardTab(tab);
+          setDeckSlide("board");
         }
         window.scrollTo({ top: 0, behavior: reduceMotion() ? "auto" : "smooth" });
         break;
@@ -2478,6 +2553,21 @@
       case "board-tab":
         setBoardTab(el.dataset.tab || "upcoming");
         break;
+      case "deck-next": {
+        const i = Math.max(0, DECK_SLIDES.findIndex((s) => s.key === deckSlide));
+        if (i < DECK_SLIDES.length - 1) setDeckSlide(DECK_SLIDES[i + 1].key, '[data-action="deck-next"]');
+        break;
+      }
+      case "deck-prev": {
+        const i = Math.max(0, DECK_SLIDES.findIndex((s) => s.key === deckSlide));
+        if (i > 0) setDeckSlide(DECK_SLIDES[i - 1].key, '[data-action="deck-prev"]');
+        break;
+      }
+      case "deck-go": {
+        const key = el.dataset.slide || "main";
+        setDeckSlide(key, `[data-action="deck-go"][data-slide="${key}"]`);
+        break;
+      }
       case "nav-plan":
         openModal(null);
         break;
@@ -2521,7 +2611,9 @@
         shareTrip(id);
         break;
       case "dock-home":
+        deckSlide = "main";
         if (view.type !== "list") goList(false);
+        else setDeckSlide("main");
         window.scrollTo({ top: 0, behavior: reduceMotion() ? "auto" : "smooth" });
         break;
       case "dock-next": {
@@ -2530,12 +2622,14 @@
           openModal(null);
           break;
         }
+        deckSlide = "board";
         if (view.type !== "list") {
           view = { type: "list", id: null };
           boardTab = "upcoming";
           render();
         } else {
           setBoardTab("upcoming");
+          setDeckSlide("board");
         }
         window.scrollTo({ top: 0, behavior: reduceMotion() ? "auto" : "smooth" });
         break;
@@ -2642,6 +2736,29 @@
       const sheetOpen = !$("#sheetModal").hidden;
       const tripOpen = !$("#tripModal").hidden;
       if (!confirmOpen && !sheetOpen && !tripOpen) {
+        const target = e.target;
+        const typing =
+          target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
+        if (
+          !typing &&
+          view.type === "list" &&
+          !e.altKey &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          (e.key === "ArrowRight" || e.key === "ArrowLeft") &&
+          $(".workspace-deck")
+        ) {
+          const i = Math.max(0, DECK_SLIDES.findIndex((s) => s.key === deckSlide));
+          const nextIndex = i + (e.key === "ArrowRight" ? 1 : -1);
+          if (nextIndex >= 0 && nextIndex < DECK_SLIDES.length) {
+            e.preventDefault();
+            const inBar = target && target.closest && target.closest(".deck-bar");
+            setDeckSlide(
+              DECK_SLIDES[nextIndex].key,
+              inBar ? (e.key === "ArrowRight" ? '[data-action="deck-next"]' : '[data-action="deck-prev"]') : null,
+            );
+          }
+        }
         const card = e.target && e.target.closest ? e.target.closest("[data-trip-card]") : null;
         if (card && e.target === card && (e.key === "Enter" || e.key === " ")) {
           e.preventDefault();

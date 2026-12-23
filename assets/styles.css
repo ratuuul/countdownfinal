@@ -4282,3 +4282,1588 @@ code {
     border: 1px solid #cccccc;
   }
 }
+
+/* ==========================================================================
+   V3: full-section zoom deck — one full card slide at a time with flip controls
+   ========================================================================== */
+
+.hero-inner {
+  justify-content: flex-start;
+  gap: 16px;
+  max-width: 1440px;
+  padding: 16px 32px 8px;
+}
+
+.hero-head {
+  flex: none;
+}
+
+.workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 1400px;
+  min-height: 0;
+  border-radius: var(--r-xl);
+  overflow: hidden;
+}
+
+.workspace-empty {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.84fr);
+  flex: none;
+  max-width: 1180px;
+}
+
+.workspace.workspace-detail {
+  display: grid;
+  flex: none;
+}
+
+.deck-slide {
+  display: none;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+  min-height: 0;
+  padding: 22px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--canvas);
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline-strong) transparent;
+  transition: background-color 0.3s ease;
+}
+
+.deck-slide.is-active {
+  display: flex;
+}
+
+.deck-slide[hidden] {
+  display: none !important;
+}
+
+.deck-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 10px 18px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-soft);
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+.deck-status {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.deck-count {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--steel);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.deck-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.deck-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.deck-dot {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--hairline-strong);
+  transition: width 0.22s var(--ease), background-color 0.2s ease;
+}
+
+.deck-dot:hover {
+  background: var(--steel);
+}
+
+.deck-dot.is-active {
+  width: 32px;
+  background: var(--primary-on-surface);
+}
+
+.deck-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.deck-btn {
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 13.5px;
+  gap: 7px;
+}
+
+.deck-btn .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.deck-next {
+  min-width: 116px;
+}
+
+.weather-top,
+.weather-rest {
+  min-width: 0;
+}
+
+.weather-top > .weather-loading,
+.weather-top > .weather-empty {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  background: var(--canvas);
+}
+
+/* --------------------------------------------------------------------------
+   Zoomed desktop / big screen
+   -------------------------------------------------------------------------- */
+
+@media (min-width: 1101px) {
+  .hero-inner {
+    gap: 18px;
+    padding: 16px 32px 8px;
+  }
+
+  .hero-head {
+    max-width: 1120px;
+  }
+
+  .hero-kicker {
+    padding: 5px 15px;
+    font-size: 13px;
+    gap: 7px;
+  }
+
+  .hero-kicker::before {
+    width: 7px;
+    height: 7px;
+  }
+
+  .hero-title {
+    margin-top: 12px;
+    font-size: clamp(56px, min(7.2vw, 11.5vh), 108px);
+    line-height: 0.98;
+    letter-spacing: -0.04em;
+  }
+
+  .hero-place-sub {
+    font-size: 0.42em;
+    letter-spacing: -0.03em;
+  }
+
+  .hero-meta {
+    margin-top: 14px;
+    font-size: 14.5px;
+    gap: 6px 12px;
+  }
+
+  .hero-meta-item .icon {
+    width: 16px;
+    height: 16px;
+  }
+
+  .hero-lead {
+    max-width: 660px;
+    margin-top: 14px;
+    font-size: 18px;
+    line-height: 1.5;
+  }
+
+  .quick-starts {
+    margin-top: 22px;
+    gap: 10px;
+  }
+
+  .quick-label {
+    font-size: 11.5px;
+  }
+
+  .quick-chip {
+    padding: 9px 18px;
+    font-size: 14px;
+  }
+
+  .deck-slide {
+    gap: 22px;
+    padding: 26px 34px;
+  }
+
+  .deck-bar {
+    padding: 10px 20px;
+  }
+
+  .deck-btn {
+    min-height: 42px;
+    padding: 9px 16px;
+    font-size: 14px;
+  }
+
+  /* --- Slide 1: zoomed countdown ticket --- */
+  .slide-main {
+    gap: 22px;
+  }
+
+  .slide-main .ticket {
+    grid-template-columns: minmax(0, 1fr) clamp(160px, 16vw, 236px);
+    border-radius: var(--r-lg);
+  }
+
+  .slide-main .ticket-main {
+    padding: 20px 26px 22px 28px;
+  }
+
+  .slide-main .ticket-top {
+    font-size: 11.5px;
+    letter-spacing: 0.13em;
+  }
+
+  .slide-main .countdown-board {
+    margin-top: 14px;
+    gap: clamp(4px, 0.9vw, 14px);
+  }
+
+  .slide-main .board-unit {
+    gap: 8px;
+  }
+
+  .slide-main .board-unit-value {
+    font-size: clamp(64px, min(10vw, 16.6vh), 156px);
+    line-height: 0.92;
+    letter-spacing: -0.04em;
+  }
+
+  .slide-main .board-unit-label {
+    font-size: 11.5px;
+    letter-spacing: 0.18em;
+  }
+
+  .slide-main .board-sep {
+    padding-top: clamp(20px, min(3vw, 5vh), 48px);
+    gap: 11px;
+  }
+
+  .slide-main .board-sep i {
+    width: 8px;
+    height: 8px;
+  }
+
+  .slide-main .ticket-stub {
+    padding: 18px 14px;
+    gap: 4px;
+  }
+
+  .slide-main .stub-label {
+    font-size: 10.5px;
+    letter-spacing: 0.17em;
+  }
+
+  .slide-main .stub-date {
+    font-size: clamp(40px, min(4.4vw, 7.2vh), 68px);
+    letter-spacing: -0.045em;
+  }
+
+  .slide-main .stub-date small {
+    margin-left: 5px;
+    font-size: 13px;
+    letter-spacing: 0.11em;
+  }
+
+  .slide-main .stub-year {
+    font-size: 13px;
+  }
+
+  .slide-main .stub-share {
+    min-height: 36px;
+    margin-top: 12px;
+    padding: 7px 14px;
+    border-radius: var(--r-md);
+    font-size: 13px;
+  }
+
+  .slide-main .stub-share .icon {
+    width: 15px;
+    height: 15px;
+  }
+
+  .slide-main-foot {
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+    align-items: center;
+    gap: clamp(16px, 2vw, 28px);
+  }
+
+  .slide-main .journey {
+    padding: 16px 22px 14px;
+    border-radius: var(--r-lg);
+  }
+
+  .slide-main .journey .progress-top strong {
+    font-size: 17px;
+  }
+
+  .slide-main .journey .progress-percent b {
+    font-size: 22px;
+  }
+
+  .slide-main .journey .progress-percent small {
+    font-size: 12.5px;
+  }
+
+  .slide-main .journey .progress-track {
+    height: 12px;
+  }
+
+  .slide-main .journey .progress-knob {
+    right: -7px;
+    width: 20px;
+    height: 20px;
+    border-width: 3px;
+  }
+
+  .slide-main .journey .progress-foot {
+    margin-top: 9px;
+    font-size: 13px;
+  }
+
+  .slide-main .journey .progress-scale {
+    margin-top: 7px;
+    font-size: 10.5px;
+  }
+
+  .slide-main-side {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .slide-main .hero-notes {
+    padding: 0;
+    font-size: 16px;
+    line-height: 1.55;
+    -webkit-line-clamp: 3;
+  }
+
+  .slide-main .hero-actions {
+    margin-top: 0;
+    gap: 10px;
+  }
+
+  .slide-main .hero-actions .btn {
+    min-height: 46px;
+    padding: 11px 22px;
+    font-size: 15px;
+  }
+
+  /* --- Slide 2: zoomed weather --- */
+  .slide-weather .weather-card {
+    display: grid;
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    align-items: center;
+    gap: clamp(24px, 3vw, 56px);
+    width: 100%;
+  }
+
+  .slide-weather .weather-card > .weather-top:only-child {
+    grid-column: 1 / -1;
+    width: 100%;
+    max-width: 620px;
+    margin: 0 auto;
+  }
+
+  .slide-weather .postcard-label {
+    font-size: 12px;
+    letter-spacing: 0.14em;
+  }
+
+  .slide-weather .postcard-place {
+    margin-top: 4px;
+    font-size: clamp(26px, min(2.8vw, 4.6vh), 42px);
+    letter-spacing: -0.03em;
+  }
+
+  .slide-weather .postcard-clock {
+    gap: 6px;
+    padding: 7px 12px;
+    border-radius: var(--r-md);
+    font-size: 13px;
+  }
+
+  .slide-weather .postcard-clock .icon {
+    width: 14px;
+    height: 14px;
+  }
+
+  .slide-weather .weather-now {
+    margin-top: clamp(14px, 2.4vh, 26px);
+    gap: clamp(14px, 1.8vw, 26px);
+    align-items: center;
+  }
+
+  .slide-weather .weather-icon {
+    width: clamp(64px, min(7vw, 11vh), 100px);
+    height: clamp(64px, min(7vw, 11vh), 100px);
+    border-radius: 18px;
+  }
+
+  .slide-weather .weather-icon .icon {
+    width: 54%;
+    height: 54%;
+  }
+
+  .slide-weather .weather-temp {
+    font-size: clamp(62px, min(7.4vw, 12vh), 116px);
+    line-height: 0.9;
+    letter-spacing: -0.055em;
+  }
+
+  .slide-weather .weather-temp sup {
+    margin-left: 4px;
+    font-size: 0.3em;
+  }
+
+  .slide-weather .weather-desc {
+    margin-top: 10px;
+    font-size: 21px;
+  }
+
+  .slide-weather .weather-sub {
+    margin-top: 8px;
+    gap: 6px 16px;
+    font-size: 14px;
+  }
+
+  .slide-weather .weather-sub .icon {
+    width: 15px;
+    height: 15px;
+  }
+
+  .slide-weather .postcard-divider {
+    margin: 0 0 12px;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+  }
+
+  .slide-weather .tripday {
+    gap: 16px;
+    padding: 14px 18px;
+    border-radius: var(--r-lg);
+  }
+
+  .slide-weather .tripday > .weather-icon {
+    width: 56px;
+    height: 56px;
+    border-radius: var(--r-md);
+  }
+
+  .slide-weather .tripday > .weather-icon .icon {
+    width: 30px;
+    height: 30px;
+  }
+
+  .slide-weather .tripday-title {
+    font-size: 16.5px;
+  }
+
+  .slide-weather .tripday-meta {
+    margin-top: 2px;
+    font-size: 13.5px;
+  }
+
+  .slide-weather .tripday-temp {
+    font-size: 34px;
+  }
+
+  .slide-weather .forecast {
+    margin-top: 16px;
+  }
+
+  .slide-weather .forecast-label {
+    margin-bottom: 9px;
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+  }
+
+  .slide-weather .forecast-strip {
+    gap: 10px;
+  }
+
+  .slide-weather .forecast-day {
+    gap: 5px;
+    padding: 13px 4px 11px;
+    border-radius: var(--r-md);
+  }
+
+  .slide-weather .forecast-day-name {
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+  }
+
+  .slide-weather .forecast-day .icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .slide-weather .forecast-day-temps {
+    font-size: 14px;
+  }
+
+  .slide-weather .postcard-foot {
+    margin-top: 13px;
+    padding-top: 10px;
+    font-size: 12px;
+  }
+
+  /* --- Slide 3: zoomed trips board --- */
+  .slide-board .board-panel {
+    width: 100%;
+    min-height: 0;
+  }
+
+  .slide-board .board-tabs {
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+
+  .slide-board .board-tab {
+    flex: 0 0 auto;
+    min-height: 40px;
+    padding: 8px 20px;
+    font-size: 14px;
+  }
+
+  .slide-board .board-tab-count {
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+
+  .slide-board .board-list,
+  .slide-board .past-list {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    margin: 0;
+    padding: 0;
+    gap: 9px;
+  }
+
+  .slide-board .board-pane-home {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+  }
+
+  .slide-board .trip-row {
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+    gap: 14px;
+    padding: 12px 10px 12px 12px;
+    border-radius: var(--r-lg);
+  }
+
+  .slide-board .trip-date {
+    width: 48px;
+    height: 52px;
+    border-radius: var(--r-md);
+  }
+
+  .slide-board .trip-day {
+    font-size: 21px;
+  }
+
+  .slide-board .trip-mon {
+    font-size: 9px;
+  }
+
+  .slide-board .trip-dest {
+    font-size: 18px;
+    letter-spacing: -0.025em;
+  }
+
+  .slide-board .trip-count-cell b {
+    font-size: 16.5px;
+  }
+
+  .slide-board .trip-count-cell small {
+    font-size: 10px;
+  }
+
+  .slide-board .trip-sub {
+    gap: 8px;
+    margin-top: 3px;
+    font-size: 12px;
+  }
+
+  .slide-board .trip-progress {
+    margin-top: 9px;
+  }
+
+  .slide-board .trip-track {
+    height: 6px;
+  }
+
+  .slide-board .trip-progress-meta {
+    margin-top: 6px;
+    font-size: 11.5px;
+  }
+
+  .slide-board .trip-actions .icon-btn,
+  .slide-board .past-actions .icon-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--r-md);
+  }
+
+  .slide-board .trip-actions .icon-btn .icon,
+  .slide-board .past-actions .icon-btn .icon {
+    width: 16px;
+    height: 16px;
+  }
+
+  .slide-board .past-row {
+    gap: 8px;
+    padding: 13px 10px 13px 14px;
+    border-radius: var(--r-lg);
+  }
+
+  .slide-board .past-stamp {
+    padding: 3px 8px;
+    font-size: 10px;
+  }
+
+  .slide-board .past-date {
+    font-size: 11.5px;
+  }
+
+  .slide-board .past-dest {
+    margin-top: 6px;
+    font-size: 18px;
+    letter-spacing: -0.025em;
+  }
+
+  .slide-board .past-notes {
+    margin-top: 3px;
+    font-size: 12.5px;
+  }
+
+  .slide-board .past-meta {
+    margin-top: 5px;
+    font-size: 11.5px;
+  }
+
+  .slide-board .past-meta .icon {
+    width: 13px;
+    height: 13px;
+  }
+
+  .slide-board .pane-empty {
+    min-height: 180px;
+    gap: 10px;
+    font-size: 14.5px;
+  }
+
+  .slide-board .homebase-lead {
+    max-width: 70ch;
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  .slide-board .homebase-actions {
+    margin-top: 12px;
+    gap: 10px 14px;
+  }
+
+  .slide-board .homebase-actions .btn {
+    min-height: 40px;
+    padding: 8px 16px;
+    font-size: 14px;
+  }
+
+  .slide-board .homebase-status {
+    max-width: 40ch;
+    font-size: 12.5px;
+  }
+
+  .slide-board .home-weather-card {
+    max-width: 720px;
+    margin-top: 14px;
+    padding: 16px 18px;
+    border-radius: var(--r-lg);
+  }
+
+  .slide-board .home-weather-main {
+    gap: 14px;
+  }
+
+  .slide-board .home-weather-main .weather-icon {
+    width: 54px;
+    height: 54px;
+    border-radius: var(--r-md);
+  }
+
+  .slide-board .home-weather-main .weather-icon .icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .slide-board .home-weather-temp {
+    font-size: 38px;
+  }
+
+  .slide-board .home-weather-title {
+    margin-top: 5px;
+    font-size: 15px;
+  }
+
+  .slide-board .home-weather-place {
+    font-size: 12.5px;
+  }
+
+  .slide-board .home-weather-stats {
+    margin-top: 12px;
+    padding-top: 10px;
+    gap: 6px 18px;
+    font-size: 12.5px;
+  }
+
+  .slide-board .home-weather-stats .icon {
+    width: 14px;
+    height: 14px;
+  }
+
+  /* --- Detail mode: zoomed two-column workspace --- */
+  .workspace.workspace-detail {
+    grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.7fr);
+    grid-template-rows: minmax(0, 1fr);
+    flex: 1 1 auto;
+    min-height: 0;
+    max-width: 1400px;
+  }
+
+  .workspace-detail .ws-main {
+    justify-content: center;
+    gap: 16px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 24px 28px;
+  }
+
+  .workspace-detail .ticket {
+    grid-template-columns: minmax(0, 1fr) clamp(124px, 11.5vw, 170px);
+  }
+
+  .workspace-detail .ticket-main {
+    padding: 17px 20px 19px 22px;
+  }
+
+  .workspace-detail .ticket-top {
+    font-size: 10.5px;
+  }
+
+  .workspace-detail .countdown-board {
+    margin-top: 12px;
+  }
+
+  .workspace-detail .board-unit-value {
+    font-size: clamp(42px, min(5vw, 8.4vh), 72px);
+    letter-spacing: -0.035em;
+  }
+
+  .workspace-detail .board-unit-label {
+    font-size: 10px;
+    letter-spacing: 0.13em;
+  }
+
+  .workspace-detail .board-sep {
+    padding-top: clamp(14px, min(1.8vw, 3vh), 28px);
+    gap: 7px;
+  }
+
+  .workspace-detail .stub-date {
+    font-size: clamp(32px, min(3.4vw, 5.6vh), 50px);
+  }
+
+  .workspace-detail .journey {
+    padding: 15px 18px 13px;
+  }
+
+  .workspace-detail .journey .progress-top strong {
+    font-size: 16px;
+  }
+
+  .workspace-detail .journey .progress-percent b {
+    font-size: 20px;
+  }
+
+  .workspace-detail .journey .progress-track {
+    height: 11px;
+  }
+
+  .workspace-detail .journey .progress-knob {
+    right: -6px;
+    width: 18px;
+    height: 18px;
+  }
+
+  .workspace-detail .journey .progress-foot {
+    font-size: 12.5px;
+  }
+
+  .workspace-detail .journey .progress-scale {
+    font-size: 10px;
+  }
+
+  .workspace-detail .hero-notes {
+    font-size: 15px;
+  }
+
+  .workspace-detail .hero-actions .btn {
+    min-height: 44px;
+    padding: 10px 20px;
+    font-size: 14.5px;
+  }
+
+  .workspace-detail .ws-side-detail {
+    border-left: 1px solid var(--hairline);
+    background: var(--canvas);
+    overflow: hidden;
+    padding: 0;
+    min-height: 0;
+  }
+
+  .workspace-detail .detail-host {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .workspace-detail .detail-panel {
+    flex: 1;
+    max-height: none;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 24px 28px 22px;
+  }
+
+  .workspace-detail .detail-panel-head {
+    margin-bottom: 10px;
+  }
+
+  .workspace-detail .detail-panel-head .eyebrow {
+    font-size: 11.5px;
+  }
+
+  .workspace-detail .detail-panel-head .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .workspace-detail .detail-card-title {
+    font-size: 28px;
+    letter-spacing: -0.03em;
+  }
+
+  .workspace-detail .detail-notes {
+    font-size: 15.5px;
+  }
+
+  .workspace-detail .detail-notes-empty {
+    font-size: 14px;
+  }
+
+  .workspace-detail .detail-actions {
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  .workspace-detail .detail-actions .btn {
+    min-height: 40px;
+    padding: 8px 14px;
+    font-size: 13.5px;
+  }
+
+  .workspace-detail .detail-panel .postcard-divider {
+    margin: 16px 0 12px;
+    font-size: 10.5px;
+  }
+
+  .workspace-detail .detail-facts {
+    gap: 12px 18px;
+  }
+
+  .workspace-detail .fact {
+    gap: 10px;
+  }
+
+  .workspace-detail .fact-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--r-md);
+  }
+
+  .workspace-detail .fact-icon .icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .workspace-detail .fact-label {
+    font-size: 10px;
+    letter-spacing: 0.11em;
+  }
+
+  .workspace-detail .fact-value {
+    margin-top: 3px;
+    font-size: 14.5px;
+  }
+
+  .workspace-detail .detail-weather {
+    margin-top: 16px;
+  }
+
+  .workspace-detail .detail-weather-grid {
+    gap: 12px;
+  }
+
+  .workspace-detail .weather-tile {
+    gap: 12px;
+    padding: 13px 15px;
+    border-radius: var(--r-lg);
+  }
+
+  .workspace-detail .weather-tile .weather-icon-sm {
+    width: 44px;
+    height: 44px;
+  }
+
+  .workspace-detail .weather-tile .weather-icon-sm .icon {
+    width: 24px;
+    height: 24px;
+  }
+
+  .workspace-detail .detail-weather-label {
+    font-size: 9.5px;
+  }
+
+  .workspace-detail .detail-weather-value {
+    margin-top: 3px;
+    font-size: 25px;
+  }
+
+  .workspace-detail .detail-weather-value.is-text {
+    font-size: 14.5px;
+  }
+
+  .workspace-detail .detail-weather-desc {
+    margin-top: 3px;
+    font-size: 11.5px;
+  }
+
+  .workspace-detail .detail-forecast-head {
+    margin: 16px 0 8px;
+  }
+
+  .workspace-detail .detail-forecast-head h3 {
+    font-size: 14.5px;
+  }
+
+  .workspace-detail .detail-forecast-head span {
+    font-size: 11.5px;
+  }
+
+  .workspace-detail .forecast-cards {
+    gap: 8px;
+  }
+
+  .workspace-detail .fc-card {
+    gap: 4px;
+    padding: 12px 3px 10px;
+    border-radius: var(--r-md);
+  }
+
+  .workspace-detail .fc-day {
+    font-size: 9.5px;
+  }
+
+  .workspace-detail .detail-panel .fc-card .icon {
+    width: 22px;
+    height: 22px;
+    margin: 3px 0;
+  }
+
+  .workspace-detail .fc-hi {
+    font-size: 14px;
+  }
+
+  .workspace-detail .fc-lo {
+    font-size: 11.5px;
+  }
+
+  .workspace-detail .fc-bar {
+    max-width: 44px;
+    height: 4px;
+    margin-top: 4px;
+  }
+
+  /* --- Empty state zoom --- */
+  .hero-head-empty {
+    max-width: 940px;
+  }
+
+  .hero-empty-actions {
+    margin-top: 18px;
+  }
+
+  .ws-main-sample {
+    padding: 28px 26px;
+  }
+
+  .sample-card {
+    max-width: 640px;
+    gap: 16px;
+  }
+
+  .sample-card .ticket {
+    grid-template-columns: minmax(0, 1fr) 176px;
+  }
+
+  .sample-card .ticket-main {
+    padding: 20px 24px 22px;
+  }
+
+  .sample-card .ticket-top {
+    font-size: 11px;
+  }
+
+  .sample-card .board-unit-value {
+    font-size: clamp(46px, min(5vw, 8vh), 74px);
+  }
+
+  .sample-card .board-sep {
+    padding-top: clamp(14px, min(2vw, 3.4vh), 30px);
+    gap: 8px;
+  }
+
+  .sample-card .board-sep i {
+    width: 6px;
+    height: 6px;
+  }
+
+  .sample-card .board-unit-label {
+    font-size: 10px;
+  }
+
+  .sample-card .stub-date {
+    font-size: clamp(34px, min(3.4vw, 5.6vh), 52px);
+  }
+
+  .sample-card .stub-label {
+    font-size: 10px;
+  }
+
+  .sample-card-tag {
+    gap: 8px;
+    font-size: 13.5px;
+  }
+
+  .sample-card-tag .icon {
+    width: 16px;
+    height: 16px;
+  }
+
+  .ws-side-empty {
+    padding: 28px 26px;
+  }
+
+  .ws-side-empty .postcard-label {
+    font-size: 11.5px;
+  }
+
+  .ws-side-empty .homebase-lead {
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  .ws-side-empty .homebase-actions {
+    margin-top: 14px;
+    gap: 10px 14px;
+  }
+
+  .ws-side-empty .homebase-actions .btn {
+    min-height: 42px;
+    padding: 9px 16px;
+    font-size: 14px;
+  }
+
+  .ws-side-empty .homebase-status {
+    max-width: 32ch;
+    font-size: 12px;
+  }
+
+  .ws-side-empty .home-weather-card {
+    margin-top: 14px;
+    padding: 16px 18px;
+    border-radius: var(--r-lg);
+  }
+
+  .ws-side-empty .home-weather-main .weather-icon {
+    width: 48px;
+    height: 48px;
+  }
+
+  .ws-side-empty .home-weather-temp {
+    font-size: 34px;
+  }
+
+  .ws-side-empty .home-weather-title {
+    font-size: 14.5px;
+  }
+
+  .ws-side-empty .home-weather-place {
+    font-size: 12.5px;
+  }
+
+  .ws-side-empty .home-weather-stats {
+    margin-top: 12px;
+    padding-top: 10px;
+    gap: 6px 16px;
+    font-size: 12px;
+  }
+}
+
+/* Short desktop windows: keep the zoomed deck inside one viewport */
+@media (min-width: 1101px) and (max-height: 840px) {
+  .hero-inner {
+    gap: 12px;
+    padding-top: 10px;
+  }
+
+  .hero-kicker {
+    padding: 4px 12px;
+    font-size: 12px;
+  }
+
+  .hero-title {
+    margin-top: 8px;
+    font-size: clamp(46px, min(5.8vw, 10vh), 84px);
+  }
+
+  .hero-meta {
+    margin-top: 10px;
+    font-size: 13.5px;
+  }
+
+  .hero-lead {
+    margin-top: 10px;
+    font-size: 16px;
+  }
+
+  .quick-starts {
+    margin-top: 14px;
+  }
+
+  .hero-empty-actions {
+    margin-top: 12px;
+  }
+
+  .deck-slide {
+    gap: 16px;
+    padding: 16px 28px;
+  }
+
+  .deck-bar {
+    padding: 8px 16px;
+  }
+
+  .deck-btn {
+    min-height: 38px;
+  }
+
+  .slide-main {
+    gap: 16px;
+  }
+
+  .slide-main .ticket-main {
+    padding: 15px 22px 16px 24px;
+  }
+
+  .slide-main .countdown-board {
+    margin-top: 10px;
+  }
+
+  .slide-main .board-unit-value {
+    font-size: clamp(54px, min(8vw, 15vh), 108px);
+  }
+
+  .slide-main .board-sep {
+    padding-top: clamp(15px, min(2.4vw, 4.4vh), 34px);
+  }
+
+  .slide-main .ticket-stub {
+    padding: 12px 12px;
+  }
+
+  .slide-main .stub-share {
+    min-height: 32px;
+    margin-top: 8px;
+    padding: 5px 12px;
+  }
+
+  .slide-main .journey {
+    padding: 12px 18px 11px;
+  }
+
+  .slide-main .journey .progress-top strong {
+    font-size: 15px;
+  }
+
+  .slide-main .journey .progress-percent b {
+    font-size: 19px;
+  }
+
+  .slide-main .journey .progress-foot {
+    margin-top: 7px;
+    font-size: 12px;
+  }
+
+  .slide-main .journey .progress-scale {
+    margin-top: 5px;
+    font-size: 9.5px;
+  }
+
+  .slide-main .hero-notes {
+    font-size: 14.5px;
+  }
+
+  .slide-main .hero-actions .btn {
+    min-height: 42px;
+    padding: 9px 18px;
+    font-size: 14px;
+  }
+
+  .slide-weather .postcard-place {
+    font-size: 28px;
+  }
+
+  .slide-weather .weather-now {
+    margin-top: 12px;
+    gap: 18px;
+  }
+
+  .slide-weather .weather-icon {
+    width: clamp(60px, min(6vw, 9.5vh), 80px);
+    height: clamp(60px, min(6vw, 9.5vh), 80px);
+    border-radius: 15px;
+  }
+
+  .slide-weather .weather-temp {
+    font-size: clamp(54px, min(5.8vw, 11vh), 88px);
+  }
+
+  .slide-weather .weather-desc {
+    margin-top: 6px;
+    font-size: 18px;
+  }
+
+  .slide-weather .weather-sub {
+    margin-top: 5px;
+    font-size: 13px;
+  }
+
+  .slide-weather .postcard-divider {
+    margin-bottom: 9px;
+  }
+
+  .slide-weather .tripday {
+    padding: 11px 16px;
+  }
+
+  .slide-weather .tripday > .weather-icon {
+    width: 46px;
+    height: 46px;
+  }
+
+  .slide-weather .tripday-title {
+    font-size: 15px;
+  }
+
+  .slide-weather .tripday-meta {
+    font-size: 12.5px;
+  }
+
+  .slide-weather .tripday-temp {
+    font-size: 28px;
+  }
+
+  .slide-weather .forecast {
+    margin-top: 11px;
+  }
+
+  .slide-weather .forecast-day {
+    gap: 4px;
+    padding: 9px 4px 8px;
+  }
+
+  .slide-weather .forecast-day .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .slide-weather .forecast-day-temps {
+    font-size: 12.5px;
+  }
+
+  .slide-weather .forecast-day-name {
+    font-size: 9.5px;
+  }
+
+  .slide-weather .postcard-foot {
+    margin-top: 9px;
+    padding-top: 7px;
+  }
+
+  .slide-board .board-tabs {
+    margin-bottom: 10px;
+  }
+
+  .slide-board .board-tab {
+    min-height: 36px;
+  }
+
+  .slide-board .trip-row {
+    padding: 9px 8px 9px 10px;
+  }
+
+  .slide-board .trip-dest,
+  .slide-board .past-dest {
+    font-size: 16.5px;
+  }
+
+  .slide-board .trip-count-cell b {
+    font-size: 15px;
+  }
+
+  .slide-board .trip-progress {
+    margin-top: 6px;
+  }
+
+  .slide-board .past-row {
+    padding: 9px 8px 9px 11px;
+  }
+
+  .ws-main-sample {
+    padding: 18px 22px;
+  }
+
+  .ws-side-empty {
+    padding: 20px 22px;
+  }
+
+  .sample-card .board-unit-value {
+    font-size: clamp(38px, min(4.2vw, 7.4vh), 58px);
+  }
+
+  .sample-card .ticket-main {
+    padding: 14px 20px 16px;
+  }
+
+  .sample-card .stub-share {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Tablet / mobile deck
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 1100px) {
+  .hero-inner {
+    gap: 16px;
+    padding: 18px 20px 8px;
+  }
+
+  .hero-kicker {
+    padding: 4px 13px;
+    font-size: 12.5px;
+  }
+
+  .hero-title {
+    margin-top: 10px;
+    font-size: clamp(42px, 7.2vw, 68px);
+  }
+
+  .hero-lead {
+    margin-top: 12px;
+    font-size: 16px;
+  }
+
+  .workspace {
+    max-width: 720px;
+  }
+
+  .workspace.workspace-deck {
+    flex: none;
+    min-height: 0;
+  }
+
+  .deck-slide {
+    flex: none;
+    gap: 16px;
+    padding: 18px 16px 20px;
+    overflow: visible;
+  }
+
+  .deck-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 9px 12px;
+  }
+
+  .deck-dots {
+    display: none;
+  }
+
+  .deck-btn {
+    min-height: 40px;
+    padding: 8px 14px;
+    font-size: 13.5px;
+  }
+
+  .deck-next {
+    min-width: 0;
+  }
+
+  .slide-main {
+    gap: 14px;
+  }
+
+  .slide-main-foot {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+
+  .slide-main .journey {
+    padding: 13px 16px 12px;
+  }
+
+  .slide-main .journey .progress-track {
+    height: 10px;
+  }
+
+  .slide-main .hero-actions .btn {
+    min-height: 42px;
+    padding: 9px 16px;
+    font-size: 14px;
+  }
+
+  .slide-weather .weather-card {
+    display: block;
+    width: 100%;
+  }
+
+  .slide-weather .weather-rest {
+    margin-top: 2px;
+  }
+
+  .slide-board .board-list,
+  .slide-board .past-list {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    margin: 0;
+    padding: 0;
+    gap: 8px;
+  }
+
+  .slide-board .board-pane-home {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+  }
+
+  .slide-board .board-tabs {
+    margin-bottom: 10px;
+  }
+
+  .hero-foot {
+    padding: 4px 20px 84px;
+  }
+}
+
+@media (max-width: 560px) {
+  .deck-status {
+    gap: 0;
+  }
+
+  .deck-count {
+    display: none;
+  }
+
+  .deck-name {
+    font-size: 13px;
+  }
+
+  .deck-bar {
+    padding: 9px 10px;
+  }
+
+  .deck-btn {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+}
+
+/* Keep zoomed deck + detail inside one desktop viewport (scroll lives in the slide/panel) */
+@media (min-width: 1101px) {
+  .hero:has(.workspace-deck),
+  .hero:has(.workspace-detail) {
+    height: 100svh;
+    min-height: 0;
+  }
+
+  .hero:has(.workspace-deck) .hero-inner,
+  .hero:has(.workspace-detail) .hero-inner {
+    min-height: 0;
+  }
+
+  .hero-foot {
+    flex: none;
+  }
+}
